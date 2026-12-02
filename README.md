@@ -1,0 +1,88 @@
+# ePlayHD Android App — v1
+
+Native Android shell (Kotlin + WebView) for https://eplayhd.net, with
+Firebase push notifications, device registration, in-app update /
+force-update, and maintenance mode. The server side lives in the PHP
+package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
+
+## What is already built
+
+- `MainActivity`: full-screen WebView, native loading bar, pull-to-refresh,
+  offline/retry screen, fullscreen video, back-button handling, outside
+  links open in the browser. No address bar — nothing says "WebView".
+- `PushService` + `EPlayHDApp`: Firebase Messaging, notification channel
+  `eplayhd_live`, tap opens the pushed match/page inside the app.
+- `DeviceRegistration`: random device UUID, model / Android version /
+  app version / FCM token are POSTed to `api/app/register-device.php`.
+  No phone number, IMEI or contacts are ever collected.
+- `AppUpdate`: on launch it calls `api/app/check-update.php`. Force
+  update = non-cancellable dialog; optional update = Later button;
+  Update downloads the APK and opens the installer. Maintenance mode
+  blocks browsing with the admin's message. Any server failure is
+  silent — the app never blocks because the update check failed.
+
+## Build the APK — no PC needed (GitHub Actions)
+
+Push this folder to a GitHub repository (see below). Every push to
+`main` runs `.github/workflows/build-apk.yml` on GitHub's own runner:
+JDK 17 + Android SDK, `./gradlew assembleDebug`, and the APK is saved
+as the `eplayhd-debug-apk` artifact (Actions tab → latest run →
+Artifacts, download the zip, unzip, install the APK on a phone).
+No PC and no Android Studio are needed — only a phone browser logged
+in to the same GitHub account.
+
+## Build the APK on a PC (needs JDK 17 + Android SDK)
+
+```bash
+cd eplayhd-app
+# first run only: accept SDK licences
+#   $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
+./gradlew assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+For a release APK, create a keystore ONCE on a trusted machine, keep
+its password private, sign with it, and reuse the SAME keystore for
+every later release (a different keystore = users must uninstall first):
+
+```bash
+keytool -genkeypair -v -keystore eplayhd-release.keystore \
+  -alias eplayhd -keyalg RSA -keysize 2048 -validity 10000
+./gradlew assembleRelease   # after signing config is added in app/build.gradle.kts
+```
+
+## Before push notifications work (Sharif, in his own browser)
+
+Push needs a real Firebase project — it cannot be created from chat:
+
+1. Go to Firebase Console (console.firebase.google.com), create a
+   project, add an Android app with package `net.eplayhd.app`.
+2. Download `google-services.json` and replace
+   `eplayhd-app/app/google-services.json` (the file in this repo is a
+   TEMPLATE with placeholder values — the app builds with it, push
+   simply stays off). Rebuild the APK.
+3. In Firebase: Project settings → Service accounts → Generate new
+   private key. Open `config/config.php` on the server in cPanel File
+   Manager and paste the whole JSON as the value of
+   `firebase_service_account_json`. Never paste it in chat.
+4. Import `database/app-schema.sql` once in phpMyAdmin, upload
+   `api/app/`, `admin/app-manager.php`, and the updated config.
+5. Open https://eplayhd.net/admin/app-manager.php — Firebase should
+   say "Configured". Install the APK on a phone, open it once, reload
+   App Manager: the device should appear.
+
+## Publishing a new version
+
+1. Bump `versionCode` (+1) and `versionName` in `app/build.gradle.kts`.
+2. Build the APK, upload it to `public_html/app/` on cPanel, e.g.
+   `https://eplayhd.net/app/eplayhd-1.1.0.apk`.
+3. In App Manager → New app version, enter the version name, code and
+   APK URL. Tick "Force update" only when old versions must stop.
+   The app checks on every launch; users on older versions get the
+   dialog automatically.
+
+## First APK without Firebase
+
+The template `google-services.json` lets the first APK build and run
+today: WebView, update check, device list (without push tokens) and
+App Manager all work. Push activates only after steps 1–3 above.
