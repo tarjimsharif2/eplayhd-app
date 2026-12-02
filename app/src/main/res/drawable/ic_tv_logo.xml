@@ -1,0 +1,45 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- ePlayHD TV icon: red TV outline with antennas and the red 'e',
+         cut from the official ePlayHD logo. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M40,36 L31,14"
+        android:strokeColor="#FF2A1E"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M66,36 L75,14"
+        android:strokeColor="#FF2A1E"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+    <path
+        android:fillColor="#FF2A1E"
+        android:pathData="M26.5,9.5 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+    <path
+        android:fillColor="#FF2A1E"
+        android:pathData="M75,9.5 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,36 H70 Q80,36 80,46 V70 Q80,80 70,80 H36 Q26,80 26,70 V48 Q26,36 34,36 Z"
+        android:strokeColor="#FF2A1E"
+        android:strokeLineJoin="round"
+        android:strokeWidth="7" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M27,76 C24,83 22,88 19,93"
+        android:strokeColor="#FF2A1E"
+        android:strokeLineCap="round"
+        android:strokeWidth="7" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M63,59 H42 C42,53 47,49 52,49 C58,49 62,53 62,59 C62,65 58,69 52,69 C46,69 42,65 42,60"
+        android:strokeColor="#FF2A1E"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5" />
+</vector>
