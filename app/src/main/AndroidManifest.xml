@@ -21,10 +21,11 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.EPlayHD">
+            android:supportsPictureInPicture="true"
+            android:theme="@style/Theme.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -36,6 +37,18 @@
                 <data android:scheme="https" android:host="eplayhd.net" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".NetworkStreamActivity"
+            android:exported="false"
+            android:label="Network Stream"
+            android:theme="@style/Theme.EPlayHD" />
+
+        <activity
+            android:name=".PlayerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.EPlayHD" />
 
         <service
             android:name=".PushService"
