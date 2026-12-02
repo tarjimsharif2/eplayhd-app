@@ -21,6 +21,23 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
   blocks browsing with the admin's message. Any server failure is
   silent — the app never blocks because the update check failed.
 
+## What the app includes (v1.0.1)
+
+- Branded splash screen (TV logo, name, tagline, loading bar) + native
+  splash API, so launch never shows a bare black screen.
+- Native bottom navigation: Home / Channels / Tournaments / Menu, synced
+  with the page shown in the WebView.
+- Native drawer menu: Network Stream, Share Our App, Update App,
+  Floating Player (picture-in-picture for fullscreen video), Refresh,
+  Open in Browser, Exit.
+- Network Stream: a native ExoPlayer screen that plays an HLS/DASH URL
+  with Cookie / Referer / Origin headers and optional ClearKey DRM.
+- Launcher icon and splash icon: the TV icon cut from the official
+  ePlayHD logo. Play Protect still warns on first install of any
+  sideloaded APK (also true for Sportzfy/CricFy); tap Scan app, then
+  More details > Install anyway. The APK is a small R8-shrunk build
+  (v1.0.0 was 1.58 MB on device).
+
 ## Build the APK — no PC needed (GitHub Actions)
 
 Push this folder to a GitHub repository (see below). Every push to
