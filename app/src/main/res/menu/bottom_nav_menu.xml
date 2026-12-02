@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_nav_home"
+        android:title="Home" />
+    <item
+        android:id="@+id/nav_channels"
+        android:icon="@drawable/ic_nav_tv"
+        android:title="Channels" />
+    <item
+        android:id="@+id/nav_tournaments"
+        android:icon="@drawable/ic_nav_trophy"
+        android:title="Tournaments" />
+    <item
+        android:id="@+id/nav_menu"
+        android:icon="@drawable/ic_nav_menu"
+        android:title="Menu" />
+</menu>
