@@ -2,12 +2,16 @@ package net.eplayhd.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -17,10 +21,13 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.GravityCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import net.eplayhd.app.databinding.ActivityMainBinding
 
@@ -29,17 +36,43 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_URL = "extra_url"
         const val HOME_URL = "https://eplayhd.net/"
+        const val CHANNELS_URL = "https://eplayhd.net/channels"
+        const val TOURNAMENTS_URL = "https://eplayhd.net/tournaments"
+        const val PREFS = "eplayhd"
+        const val PREF_FLOATING = "floating_player"
     }
 
     private lateinit var binding: ActivityMainBinding
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var splashHidden = false
+
+    private fun floatingEnabled(): Boolean =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_FLOATING, true)
+
+    private fun hideSplash() {
+        if (splashHidden) return
+        splashHidden = true
+        binding.splashOverlay.animate().alpha(0f).setDuration(250).withEndAction {
+            binding.splashOverlay.visibility = View.GONE
+        }.start()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            binding.splashVersion.text = "Version ${info.versionName}"
+            val header = binding.navView.getHeaderView(0)
+            val headerVersion = header.findViewById<android.widget.TextView>(R.id.headerVersion)
+            headerVersion.text = "Version ${info.versionName}  •  Live sports, instant access"
+        } catch (_: Exception) {
+        }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -49,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val webView = binding.webView
+        webView.setBackgroundColor(Color.parseColor("#0B0F14"))
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -65,11 +99,6 @@ class MainActivity : AppCompatActivity() {
                 // Keep eplayhd inside the app; everything else opens outside.
                 return if (request.url.host?.endsWith("eplayhd.net") == true) {
                     false
-                } else if (url.startsWith("tel:") || url.startsWith("mailto:") ||
-                    url.startsWith("intent:") || url.startsWith("whatsapp:")
-                ) {
-                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
-                    true
                 } else {
                     try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
                     true
@@ -84,6 +113,8 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 binding.progressBar.visibility = View.GONE
                 binding.swipeRefresh.isRefreshing = false
+                hideSplash()
+                syncBottomNav(url)
             }
 
             override fun onReceivedError(
@@ -92,6 +123,7 @@ class MainActivity : AppCompatActivity() {
                 if (request.isForMainFrame) {
                     binding.progressBar.visibility = View.GONE
                     binding.swipeRefresh.isRefreshing = false
+                    hideSplash()
                     binding.errorView.visibility = View.VISIBLE
                 }
             }
@@ -127,18 +159,80 @@ class MainActivity : AppCompatActivity() {
         binding.swipeRefresh.setOnRefreshListener { webView.reload() }
         binding.retryButton.setOnClickListener { webView.reload() }
 
+        // Native bottom navigation: Home / Channels / Tournaments / Menu.
+        binding.bottomNav.setOnItemSelectedListener { item ->
+            when (item.itemId) {
+                R.id.nav_home -> { webView.loadUrl(HOME_URL); true }
+                R.id.nav_channels -> { webView.loadUrl(CHANNELS_URL); true }
+                R.id.nav_tournaments -> { webView.loadUrl(TOURNAMENTS_URL); true }
+                R.id.nav_menu -> {
+                    binding.drawerLayout.openDrawer(GravityCompat.START)
+                    false
+                }
+                else -> false
+            }
+        }
+
+        // Native drawer menu, Sportzfy-style.
+        binding.navView.menu.findItem(R.id.drawer_floating).isChecked = floatingEnabled()
+        binding.navView.setNavigationItemSelectedListener { item ->
+            binding.drawerLayout.closeDrawer(GravityCompat.START)
+            when (item.itemId) {
+                R.id.drawer_network_stream -> {
+                    startActivity(Intent(this, NetworkStreamActivity::class.java))
+                    true
+                }
+                R.id.drawer_share -> {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Watch live sports on ePlayHD: $HOME_URL")
+                    }
+                    startActivity(Intent.createChooser(share, "Share ePlayHD"))
+                    true
+                }
+                R.id.drawer_update -> {
+                    Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+                    AppUpdate.check(this) { message ->
+                        binding.maintenanceText.text = message
+                        binding.maintenanceView.visibility = View.VISIBLE
+                        binding.swipeRefresh.visibility = View.GONE
+                    }
+                    true
+                }
+                R.id.drawer_floating -> {
+                    val enabled = !floatingEnabled()
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(PREF_FLOATING, enabled).apply()
+                    item.isChecked = enabled
+                    Toast.makeText(
+                        this,
+                        if (enabled) "Floating Player on" else "Floating Player off",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    true
+                }
+                R.id.drawer_refresh -> { webView.reload(); true }
+                R.id.drawer_browser -> {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webView.url ?: HOME_URL)))
+                    true
+                }
+                R.id.drawer_exit -> { finishAffinity(); true }
+                else -> false
+            }
+        }
+
         val startUrl = intent?.getStringExtra(EXTRA_URL)?.takeIf { it.startsWith("https://eplayhd.net") }
             ?: HOME_URL
         if (savedInstanceState == null) webView.loadUrl(startUrl)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (customView != null) {
-                    webView.webChromeClient?.onHideCustomView()
-                } else if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    finish()
+                when {
+                    binding.drawerLayout.isDrawerOpen(GravityCompat.START) ->
+                        binding.drawerLayout.closeDrawer(GravityCompat.START)
+                    customView != null -> webView.webChromeClient?.onHideCustomView()
+                    webView.canGoBack() -> webView.goBack()
+                    else -> finish()
                 }
             }
         })
@@ -149,6 +243,33 @@ class MainActivity : AppCompatActivity() {
             binding.maintenanceText.text = message
             binding.maintenanceView.visibility = View.VISIBLE
             binding.swipeRefresh.visibility = View.GONE
+        }
+    }
+
+    private fun syncBottomNav(url: String) {
+        val itemId = when {
+            url.contains("/channels") -> R.id.nav_channels
+            url.contains("/tournaments") -> R.id.nav_tournaments
+            else -> R.id.nav_home
+        }
+        if (binding.bottomNav.selectedItemId != itemId) {
+            binding.bottomNav.selectedItemId = itemId
+        }
+    }
+
+    /** Floating Player: when a video is fullscreen and the user leaves,
+        shrink it into picture-in-picture instead of stopping it. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (customView != null && floatingEnabled() && Build.VERSION.SDK_INT >= 26) {
+            try {
+                enterPictureInPictureMode(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                )
+            } catch (_: Exception) {
+            }
         }
     }
 
