@@ -7,4 +7,13 @@
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/background</item>
     </style>
+
+    <!-- Launch splash: dark background with the TV logo, shown by the
+         system from tap until the first frame (no black flash). -->
+    <style name="Theme.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_tv_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/background</item>
+        <item name="postSplashScreenTheme">@style/Theme.EPlayHD</item>
+    </style>
 </resources>
