@@ -79,8 +79,11 @@ object ImageLoader {
     }
 
     /** Banner artwork: no initials fallback — a failed load leaves the
-        scrim + title readable instead of a broken image. */
-    fun loadBanner(url: String?, imageView: ImageView) {
+        scrim + title readable instead of a broken image. [onReady]
+        runs on the main thread once a bitmap is actually showing, so
+        callers can fade the artwork in; it never runs for a failed
+        or empty load. */
+    fun loadBanner(url: String?, imageView: ImageView, onReady: (() -> Unit)? = null) {
         val clean = url?.trim().orEmpty()
         imageView.tag = clean
         if (clean.isEmpty()) {
@@ -92,6 +95,7 @@ object ImageLoader {
         if (cached != null && !cached.isRecycled) {
             imageView.setImageBitmap(cached)
             imageView.visibility = View.VISIBLE
+            onReady?.invoke()
             return
         }
         imageView.setImageBitmap(null)
@@ -104,6 +108,7 @@ object ImageLoader {
                 if (bitmap != null && !bitmap.isRecycled) {
                     imageView.setImageBitmap(bitmap)
                     imageView.visibility = View.VISIBLE
+                    onReady?.invoke()
                 } else {
                     imageView.setImageBitmap(null)
                     imageView.visibility = View.GONE
