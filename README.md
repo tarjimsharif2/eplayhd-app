@@ -10,6 +10,24 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
 - `MainActivity`: full-screen WebView, native loading bar, pull-to-refresh,
   offline/retry screen, fullscreen video, back-button handling, outside
   links open in the browser. No address bar — nothing says "WebView".
+- Native home screen (v1.0.5, Phase 1): the launch/Home screen is now
+  native, fed by `GET https://my.eplayhd.net/api/feed/home.php?q=` —
+  banner carousel (auto-advance, dots, arrows, LIVE/Watch Now/countdown
+  badges), sport chips + status pills with counts, the match/event grid
+  (events first, then matches, as on the site), Sports Channels and Live
+  Tournaments previews. Match cards mirror the site card (format badges
+  with the site's colours, TEST Day N, match-label badge, Lineup
+  Announced, football big-score + minute clock with frozen HT, cricket
+  innings/toss/result lines, countdowns ticking once a second). Tapping
+  a card opens its page in the existing WebView; Channels/Tournaments
+  bottom-nav, the drawer, back behaviour (a page opened from home
+  returns to the native home), splash and maintenance handling are
+  unchanged apart from the stated additions. Images load with a tiny
+  built-in loader (`ImageLoader.kt`, no Coil/Glide); JSON parses with
+  `org.json` (`HomeFeed.kt`); the only new dependency is
+  `androidx.recyclerview:recyclerview:1.3.2`. Feed maintenance mode
+  shows the existing maintenance view. Theme toggle is deferred to
+  Phase 5 and is not built.
 - `PushService` + `EPlayHDApp`: Firebase Messaging, notification channel
   `eplayhd_live`, tap opens the pushed match/page inside the app.
 - `DeviceRegistration`: random device UUID, model / Android version /
