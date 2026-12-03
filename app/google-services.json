@@ -1,1 +1,29 @@
-{"client":[{"api_key":[{"current_key":"TEMPLATE_KEY_REPLACE_WITH_REAL_FIREBASE_KEY"}],"client_info":{"android_client_info":{"package_name":"net.eplayhd.app"},"mobilesdk_app_id":"1:000000000000:android:0000000000000000"},"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1","project_info":{"project_id":"eplayhd-app-template","project_number":"000000000000","storage_bucket":"eplayhd-app-template.appspot.com"}}
+{
+  "project_info": {
+    "project_number": "1016458991810",
+    "project_id": "eplayhd-14682",
+    "storage_bucket": "eplayhd-14682.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1016458991810:android:4ea430ea14cb93e00a435b",
+        "android_client_info": {
+          "package_name": "net.eplayhd.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCcJivznonBsuJG28QAq3J5b_5MR4ee9xU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
