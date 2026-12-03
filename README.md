@@ -5,6 +5,20 @@ Firebase push notifications, device registration, in-app update /
 force-update, and maintenance mode. The server side lives in the PHP
 package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
 
+## What the app includes (v1.0.6)
+
+- v1.0.6 (Phase 1.1 polish, from Sharif's phone screenshots of v1.0.5):
+  the native home list is now single-column — one match/event/channel/
+  tournament card per full-width row, like the site's mobile home —
+  and team names wrap at word boundaries only (the squeezed half-width
+  grid had split words mid-word, "Totte/nham"). Tapping a match no
+  longer shows a black screen: the WebView is warmed at launch in the
+  background (home URL loaded while the native home stays visible, as
+  in v1.0.4) and a spinner + "Loading…" state covers the WebView area
+  while a tapped page loads. The banner slide reserves its height with
+  the dark background and shows its title/badge immediately; the
+  artwork fades in when downloaded, shown whole (no top clipping).
+
 ## What is already built
 
 - `MainActivity`: full-screen WebView, native loading bar, pull-to-refresh,
@@ -13,8 +27,9 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
 - Native home screen (v1.0.5, Phase 1): the launch/Home screen is now
   native, fed by `GET https://my.eplayhd.net/api/feed/home.php?q=` —
   banner carousel (auto-advance, dots, arrows, LIVE/Watch Now/countdown
-  badges), sport chips + status pills with counts, the match/event grid
-  (events first, then matches, as on the site), Sports Channels and Live
+  badges), sport chips + status pills with counts, the match/event list
+  (events first, then matches, as on the site; single-column since
+  v1.0.6), Sports Channels and Live
   Tournaments previews. Match cards mirror the site card (format badges
   with the site's colours, TEST Day N, match-label badge, Lineup
   Announced, football big-score + minute clock with frozen HT, cricket
