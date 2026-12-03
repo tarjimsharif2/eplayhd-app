@@ -21,6 +21,13 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
   blocks browsing with the admin's message. Any server failure is
   silent — the app never blocks because the update check failed.
 
+## What the app includes (v1.0.3)
+
+- v1.0.3: WebView styling fix — mixed content allowed (the site's
+  Tailwind Play CDN / http assets were blocked in the WebView while
+  Chrome looked fine), WebView cache cleared once per version, and
+  the site-chrome hiding re-applied after the design script runs.
+
 ## What the app includes (v1.0.2)
 
 - v1.0.2: native top bar — menu button top-left opens the drawer,
