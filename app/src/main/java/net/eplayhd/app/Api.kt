@@ -8,4 +8,7 @@ package net.eplayhd.app
  */
 object Api {
     const val BASE_URL = "https://my.eplayhd.net/api/app/"
+
+    /** Read-only home feed (banners, matches, events, previews). */
+    const val FEED_URL = "https://my.eplayhd.net/api/feed/"
 }
