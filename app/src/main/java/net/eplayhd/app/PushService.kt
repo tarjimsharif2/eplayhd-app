@@ -12,6 +12,64 @@ import com.google.firebase.messaging.RemoteMessage
 
 class PushService : FirebaseMessagingService() {
 
+    companion object {
+        const val PREFS = "eplayhd"
+        const val KEY_INBOX = "push_inbox"
+        const val KEY_UNREAD = "push_unread"
+
+        /** A saved push: title, body, url, received-at millis. */
+        data class SavedPush(val title: String, val body: String, val url: String, val time: Long)
+
+        fun loadInbox(context: Context): List<SavedPush> {
+            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_INBOX, "[]").orEmpty()
+            return try {
+                val arr = org.json.JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    SavedPush(
+                        o.optString("t"), o.optString("b"),
+                        o.optString("u"), o.optLong("ts")
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        fun clearInbox(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_INBOX).putInt(KEY_UNREAD, 0).apply()
+        }
+
+        fun markRead(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_UNREAD, 0).apply()
+        }
+
+        fun savePush(context: Context, title: String, body: String, url: String) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val list = loadInbox(context).toMutableList()
+            list.add(
+                0,
+                SavedPush(title, body, url, System.currentTimeMillis())
+            )
+            val arr = org.json.JSONArray()
+            list.take(50).forEach { p ->
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("t", p.title); put("b", p.body)
+                        put("u", p.url); put("ts", p.time)
+                    }
+                )
+            }
+            prefs.edit()
+                .putString(KEY_INBOX, arr.toString())
+                .putInt(KEY_UNREAD, prefs.getInt(KEY_UNREAD, 0) + 1)
+                .apply()
+        }
+    }
+
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         DeviceRegistration.register(this, token)
@@ -22,6 +80,7 @@ class PushService : FirebaseMessagingService() {
         val title = message.notification?.title ?: message.data["title"] ?: "ePlayHD"
         val body = message.notification?.body ?: message.data["body"] ?: ""
         val url = message.data["url"] ?: message.data["path"] ?: "https://eplayhd.net/"
+        savePush(this, title, body, url)
         showNotification(title, body, url)
     }
 
