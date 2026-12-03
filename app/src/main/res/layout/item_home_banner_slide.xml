@@ -4,10 +4,12 @@
     android:layout_height="match_parent"
     android:background="@color/background">
 
+    <!-- fitCenter: the whole artwork shows, nothing clipped at the
+         top (centerCrop cut the artwork's own top badge off). -->
     <ImageView
         android:id="@+id/slideImage"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="Banner image"
-        android:scaleType="centerCrop" />
+        android:scaleType="fitCenter" />
 </FrameLayout>
