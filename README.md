@@ -21,6 +21,15 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
   blocks browsing with the admin's message. Any server failure is
   silent — the app never blocks because the update check failed.
 
+## What the app includes (v1.0.2)
+
+- v1.0.2: native top bar — menu button top-left opens the drawer,
+  notification bell top-right opens the push inbox (saved FCM messages,
+  unread badge). The website's own header and bottom bar are hidden
+  inside the app (JS injection + server-side `ePlayHD-App` user-agent
+  check in `index.php`), so there is only one bottom bar. Bottom nav
+  is Home / Channels / Tournaments only.
+
 ## What the app includes (v1.0.1)
 
 - Branded splash screen (TV logo, name, tagline, loading bar) + native
