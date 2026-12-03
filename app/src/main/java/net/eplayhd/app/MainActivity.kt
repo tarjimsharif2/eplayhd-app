@@ -50,6 +50,27 @@ class MainActivity : AppCompatActivity() {
     private fun floatingEnabled(): Boolean =
         getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_FLOATING, true)
 
+    /** Hide the website's own sticky header and fixed bottom nav inside
+        the app: the native top bar and bottom nav already provide them,
+        and showing both looks like two apps stacked together. */
+    private fun hideSiteChrome(view: WebView) {
+        view.evaluateJavascript(
+            "(function(){if(document.getElementById('eplayhd-app-chrome'))return;" +
+                "var s=document.createElement('style');s.id='eplayhd-app-chrome';" +
+                "s.textContent='header.sticky{display:none!important}'+" +
+                "'nav[aria-label=\"Bottom navigation\"]{display:none!important}'+" +
+                "'.bottom-nav-spacer{display:none!important}';" +
+                "document.head.appendChild(s);})();",
+            null
+        )
+    }
+
+    private fun updateBellBadge() {
+        val unread = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("push_unread", 0)
+        binding.bellBadge.visibility = if (unread > 0) View.VISIBLE else View.GONE
+        binding.bellBadge.text = if (unread > 99) "99+" else unread.toString()
+    }
+
     private fun hideSplash() {
         if (splashHidden) return
         splashHidden = true
@@ -113,6 +134,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 binding.progressBar.visibility = View.GONE
                 binding.swipeRefresh.isRefreshing = false
+                hideSiteChrome(view)
                 hideSplash()
                 syncBottomNav(url)
             }
@@ -159,16 +181,22 @@ class MainActivity : AppCompatActivity() {
         binding.swipeRefresh.setOnRefreshListener { webView.reload() }
         binding.retryButton.setOnClickListener { webView.reload() }
 
-        // Native bottom navigation: Home / Channels / Tournaments / Menu.
+        // Native top bar: menu opens the drawer (top-left), bell opens
+        // the push-notification inbox (top-right).
+        binding.menuButton.setOnClickListener {
+            binding.drawerLayout.openDrawer(GravityCompat.START)
+        }
+        binding.bellButton.setOnClickListener {
+            startActivity(Intent(this, NotificationsActivity::class.java))
+        }
+        updateBellBadge()
+
+        // Native bottom navigation: Home / Channels / Tournaments.
         binding.bottomNav.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.nav_home -> { webView.loadUrl(HOME_URL); true }
                 R.id.nav_channels -> { webView.loadUrl(CHANNELS_URL); true }
                 R.id.nav_tournaments -> { webView.loadUrl(TOURNAMENTS_URL); true }
-                R.id.nav_menu -> {
-                    binding.drawerLayout.openDrawer(GravityCompat.START)
-                    false
-                }
                 else -> false
             }
         }
@@ -271,6 +299,11 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateBellBadge()
     }
 
     override fun onNewIntent(intent: Intent) {
