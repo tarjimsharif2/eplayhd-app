@@ -12,8 +12,8 @@ android {
         applicationId = "net.eplayhd.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
         // Only the languages/resources the app actually ships.
         resourceConfigurations.add("en")
     }
@@ -60,6 +60,11 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // Native home feed lists + banner carousel (Phase 1): the only new
+    // dependency. RecyclerView is the standard AndroidX list/carousel
+    // widget; writing the grid/carousel by hand would be larger and
+    // buggier than this small, R8-shrunk library.
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("com.google.android.material:material:1.12.0")
     // Native Network Stream player (ExoPlayer / Media3) with HLS, DASH and ClearKey DRM.
