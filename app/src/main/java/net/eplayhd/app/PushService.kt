@@ -5,10 +5,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import java.net.HttpURLConnection
+import java.net.URL
 
 class PushService : FirebaseMessagingService() {
 
@@ -80,11 +84,37 @@ class PushService : FirebaseMessagingService() {
         val title = message.notification?.title ?: message.data["title"] ?: "ePlayHD"
         val body = message.notification?.body ?: message.data["body"] ?: ""
         val url = message.data["url"] ?: message.data["path"] ?: "https://eplayhd.net/"
+        // Image: FCM notification image, or the "image" data key the
+        // server sends. Either way it is optional — a failed download
+        // just means a plain notification, never a crash.
+        val imageUrl = message.notification?.imageUrl?.toString()
+            ?.takeIf { it.startsWith("https://") }
+            ?: message.data["image"]?.takeIf { it.startsWith("https://") }
+            ?: ""
         savePush(this, title, body, url)
-        showNotification(title, body, url)
+        showNotification(title, body, url, imageUrl)
     }
 
-    private fun showNotification(title: String, body: String, url: String) {
+    /** Download the notification picture, or null on any failure. */
+    private fun downloadBitmap(imageUrl: String): Bitmap? {
+        if (imageUrl.isBlank()) return null
+        return try {
+            val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            try {
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+                BitmapFactory.decodeStream(conn.inputStream)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun showNotification(title: String, body: String, url: String, imageUrl: String = "") {
         val channelId = "eplayhd_live"
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -102,14 +132,21 @@ class PushService : FirebaseMessagingService() {
             this, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(this, channelId)
+        val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .build()
+        val picture = downloadBitmap(imageUrl)
+        if (picture != null) {
+            builder.setStyle(
+                NotificationCompat.BigPictureStyle().bigPicture(picture).setSummaryText(body)
+            )
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
+        val notification = builder.build()
         manager.notify(System.currentTimeMillis().toInt(), notification)
     }
 }
