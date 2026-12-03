@@ -199,6 +199,35 @@
                 android:progressTint="@color/primary"
                 android:visibility="gone" />
 
+            <!-- Loading state for a tapped page: a spinner + text over
+                 the WebView area, so a slow first load never looks like
+                 a black void. Shown only while the WebView surface is
+                 visible (never over the native home, which warms the
+                 WebView in the background). Hidden on page finish/error. -->
+            <LinearLayout
+                android:id="@+id/webLoadingView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/background"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <ProgressBar
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    style="?android:attr/progressBarStyleLarge"
+                    android:indeterminateTint="@color/primary" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="Loading…"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
             <LinearLayout
                 android:id="@+id/errorView"
                 android:layout_width="match_parent"
