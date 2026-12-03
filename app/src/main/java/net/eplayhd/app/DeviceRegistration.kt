@@ -42,7 +42,7 @@ object DeviceRegistration {
                     put("locale", Locale.getDefault().toLanguageTag())
                     put("timezone", TimeZone.getDefault().id)
                 }
-                val url = URL("https://eplayhd.net/api/app/register-device.php")
+                val url = URL(Api.BASE_URL + "register-device.php")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
