@@ -4,14 +4,19 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
+    <!-- Dark background reserves the slide height from the first frame:
+         the title/badge overlay (drawn on top, set in bind) is readable
+         immediately, before the artwork has downloaded. -->
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="190dp">
+        android:layout_height="190dp"
+        android:background="@color/background">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/bannerPager"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@color/background"
             android:clipToPadding="false" />
 
         <!-- Gradient scrim (background set in code) so the title stays readable. -->
