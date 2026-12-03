@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity() {
         binding.swipeRefresh.visibility = View.GONE
         binding.errorView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
+        binding.webLoadingView.visibility = View.GONE
         homeAdapter?.setHomeVisible(true)
         if (binding.bottomNav.selectedItemId != R.id.nav_home) {
             suppressBottomNavCallback = true
@@ -125,6 +126,7 @@ class MainActivity : AppCompatActivity() {
         binding.maintenanceText.text = if (description != null) "$title\n\n$description" else title
         binding.maintenanceView.visibility = View.VISIBLE
         binding.homeContainer.visibility = View.GONE
+        binding.webLoadingView.visibility = View.GONE
         binding.swipeRefresh.visibility = View.GONE
         homeVisible = false
         homeAdapter?.setHomeVisible(false)
@@ -306,10 +308,17 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 binding.progressBar.visibility = View.VISIBLE
                 binding.errorView.visibility = View.GONE
+                // Loading state only over the WebView surface: while the
+                // native home is visible the warm-up load runs silently
+                // behind it (see onCreate).
+                if (binding.homeContainer.visibility != View.VISIBLE) {
+                    binding.webLoadingView.visibility = View.VISIBLE
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 binding.progressBar.visibility = View.GONE
+                binding.webLoadingView.visibility = View.GONE
                 binding.swipeRefresh.isRefreshing = false
                 hideSiteChrome(view)
                 // The design script generates styles asynchronously;
@@ -327,6 +336,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 if (request.isForMainFrame) {
                     binding.progressBar.visibility = View.GONE
+                    binding.webLoadingView.visibility = View.GONE
                     binding.swipeRefresh.isRefreshing = false
                     hideSplash()
                     binding.errorView.visibility = View.VISIBLE
@@ -459,9 +469,17 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getString("home_query")?.let { homeQuery = it }
         if (savedInstanceState == null) {
             if (isHomeUrl(startUrl)) {
-                // Native home is the launch screen; the WebView stays
-                // unloaded until a card opens a page in it.
+                // Native home is the launch screen. Warm the WebView in
+                // the background exactly as v1.0.4 did (it loaded the
+                // home URL at launch): the site, its design script and
+                // cache are ready before the first tap, so opening a
+                // match no longer shows a black void on a slow
+                // connection. The WebView stays hidden behind the native
+                // home until a card/nav tap asks for it, and
+                // onPageFinished's isHomeUrl -> showNativeHome() keeps
+                // working unchanged.
                 showNativeHome()
+                webView.loadUrl(HOME_URL)
             } else {
                 showWebView()
                 webView.loadUrl(startUrl)
