@@ -29,7 +29,8 @@
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Menu"
-                android:src="@drawable/ic_nav_menu" />
+                android:src="@drawable/ic_nav_menu"
+                android:tint="@color/white" />
 
             <ImageView
                 android:layout_width="36dp"
@@ -57,7 +58,8 @@
                     android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="Notifications"
-                    android:src="@drawable/ic_bell" />
+                    android:src="@drawable/ic_bell"
+                    android:tint="@color/white" />
 
                 <TextView
                     android:id="@+id/bellBadge"
