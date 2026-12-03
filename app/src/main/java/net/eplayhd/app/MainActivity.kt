@@ -109,7 +109,11 @@ class MainActivity : AppCompatActivity() {
             domStorageEnabled = true
             databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // The site loads its design script (Tailwind Play CDN) and
+            // some images over plain http in places; blocking mixed
+            // content leaves the page unstyled inside the WebView
+            // while Chrome (which is more lenient here) looks fine.
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = "$userAgentString ePlayHD-App/${packageName}"
             setSupportZoom(false)
@@ -135,6 +139,9 @@ class MainActivity : AppCompatActivity() {
                 binding.progressBar.visibility = View.GONE
                 binding.swipeRefresh.isRefreshing = false
                 hideSiteChrome(view)
+                // The design script generates styles asynchronously;
+                // re-apply the app chrome hiding once it has run.
+                view.postDelayed({ hideSiteChrome(view) }, 1000)
                 hideSplash()
                 syncBottomNav(url)
             }
@@ -247,6 +254,21 @@ class MainActivity : AppCompatActivity() {
                 R.id.drawer_exit -> { finishAffinity(); true }
                 else -> false
             }
+        }
+
+        // A failed first load can leave a bad cached copy of the
+        // design script in the WebView (Chrome keeps a separate cache,
+        // which is why the same site looks fine there). Clear the
+        // WebView cache once per app version so a fresh copy loads.
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val currentCode = try {
+            packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
+        } catch (_: Exception) {
+            0
+        }
+        if (prefs.getInt("cache_cleared_for", 0) != currentCode) {
+            webView.clearCache(true)
+            prefs.edit().putInt("cache_cleared_for", currentCode).apply()
         }
 
         val startUrl = intent?.getStringExtra(EXTRA_URL)?.takeIf { it.startsWith("https://eplayhd.net") }
