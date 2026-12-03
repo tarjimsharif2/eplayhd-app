@@ -21,6 +21,21 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
   blocks browsing with the admin's message. Any server failure is
   silent — the app never blocks because the update check failed.
 
+## What the app includes (v1.0.4)
+
+- v1.0.4: real Firebase config (`google-services.json` from Sharif's
+  Firebase project, package `net.eplayhd.app`). The app API
+  (device registration, update checks) now calls
+  `https://my.eplayhd.net/api/app/` — the endpoints live there and
+  eplayhd.net is not touched. Push notifications can carry an image
+  (big-picture style, downloaded with a plain HttpURLConnection, no
+  new libraries). Server side: scheduled pushes + match reminders
+  with editable message templates (`{team_a} {team_b} {time}
+  {tournament}`) in the App Manager on my.eplayhd.net. Top-bar
+  icons fixed: the hamburger menu drawable had a hardcoded black
+  stroke on the near-black bar (invisible) — now white, with an
+  explicit white tint on both the menu and bell buttons.
+
 ## What the app includes (v1.0.3)
 
 - v1.0.3: WebView styling fix — mixed content allowed (the site's
