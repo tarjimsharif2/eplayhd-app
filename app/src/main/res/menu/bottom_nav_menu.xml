@@ -12,8 +12,4 @@
         android:id="@+id/nav_tournaments"
         android:icon="@drawable/ic_nav_trophy"
         android:title="Tournaments" />
-    <item
-        android:id="@+id/nav_menu"
-        android:icon="@drawable/ic_nav_menu"
-        android:title="Menu" />
 </menu>
