@@ -17,7 +17,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Checks https://eplayhd.net/api/app/check-update.php on launch.
+ * Checks Api.BASE_URL + check-update.php on launch.
  * - maintenance: blocks the app with the admin's message.
  * - force_update: non-cancellable dialog, Update downloads the APK
  *   and opens the installer (user grants "install unknown apps" once).
@@ -31,7 +31,7 @@ object AppUpdate {
             try {
                 val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
                 val url = URL(
-                    "https://eplayhd.net/api/app/check-update.php" +
+                    Api.BASE_URL + "check-update.php" +
                         "?version_code=${info.versionCode}&app_version=${info.versionName}"
                 )
                 val conn = (url.openConnection() as HttpURLConnection).apply {
