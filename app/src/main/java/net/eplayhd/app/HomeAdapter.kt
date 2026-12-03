@@ -25,7 +25,7 @@ import java.util.TimeZone
 
 /**
  * Native home list (Phase 1). Sections in site order:
- * banner carousel, sport chips + status pills, the match/event grid
+ * banner carousel, sport chips + status pills, the match/event list
  * (ALL event cards first, then ALL match cards, as on the site),
  * Sports Channels preview, Live Tournaments preview.
  *
@@ -261,11 +261,11 @@ class HomeAdapter(
         }
     }
 
-    fun spanSize(position: Int): Int = when (getItemViewType(position)) {
-        TYPE_MATCH, TYPE_TOURNAMENT -> 3
-        TYPE_CHANNEL -> 2
-        else -> SPAN_COUNT
-    }
+    // Phase 1.1: single-column list, exactly like the site's mobile
+    // home — one match/event/channel/tournament card per row. The
+    // old half/third-width spans squeezed team names until words
+    // broke mid-word ("Totte/nham"). Every item takes the full span.
+    fun spanSize(position: Int): Int = SPAN_COUNT
 
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         super.onAttachedToRecyclerView(recyclerView)
@@ -408,7 +408,16 @@ class HomeAdapter(
 
         override fun onBindViewHolder(holder: SlideHolder, position: Int) {
             val banner = banners[position]
-            ImageLoader.loadBanner(banner.imageUrl, holder.image)
+            // The slide reserves its height with the dark background
+            // (see the layout); the artwork fades in when it arrives
+            // instead of popping in over an empty frame.
+            val url = banner.imageUrl.orEmpty()
+            holder.image.alpha = 0f
+            ImageLoader.loadBanner(url, holder.image) {
+                if (holder.image.tag == url) {
+                    holder.image.animate().alpha(1f).setDuration(180).start()
+                }
+            }
             holder.itemView.setOnClickListener { openBanner(banner) }
         }
     }
