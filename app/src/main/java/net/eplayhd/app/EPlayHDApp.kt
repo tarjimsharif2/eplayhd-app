@@ -6,11 +6,10 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 
 /**
- * Firebase is optional at runtime: the template google-services.json
- * ships with placeholder values so a first APK can be built before
- * Sharif creates his real Firebase project. If Firebase cannot start,
- * the app still works as a normal app — push simply stays off until
- * the real google-services.json is dropped in and the app rebuilt.
+ * Firebase is optional at runtime: if Firebase cannot start, the app
+ * still works as a normal app — push simply stays off. The real
+ * google-services.json (Sharif's Firebase project) is in
+ * app/google-services.json; if it is ever replaced, rebuild.
  */
 class EPlayHDApp : Application() {
     override fun onCreate() {
