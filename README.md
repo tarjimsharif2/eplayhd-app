@@ -5,6 +5,31 @@ Firebase push notifications, device registration, in-app update /
 force-update, and maintenance mode. The server side lives in the PHP
 package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
 
+## What the app includes (v1.0.7)
+
+- v1.0.7 (Phase 2 player, scoped): tapping a match, event or channel
+  card now opens the native player (`StreamPlayerActivity`), like
+  Network Stream — NOT the iframe/WebView player. Playback is
+  DIRECT ONLY: the app plays the real origin URL itself with the
+  header values saved on the server row (Referer / Origin /
+  User-Agent, from the feed's new `direct` field in
+  `match-servers.php`), so no video load lands on eplayhd.net and no
+  proxy is used by the app. Iframe pages are fetched directly
+  in-app and their .m3u8/.mpd URLs extracted (quoted URLs +
+  base64/atob candidates, as the website proxy does); fawnews-family
+  pages fall back to Referer `http://www.fawanews.sc` when the feed
+  gave no Referer. Servers with cookies or DRM material have no
+  `direct` field and fall back to the website player in the WebView,
+  as do zero-server and total-failure cases (via the
+  ActivityResultLauncher fallback) and old feeds without the field.
+  Server chips switch servers without leaving; errors cascade to
+  the next attempt, then the next server, then Retry / "Open in web
+  view". Fullscreen toggles landscape; back exits fullscreen first.
+  No new dependencies (Media3 1.4.1 already present). The feed patch
+  ships separately as `eplayhd-feed-v2.zip` (api/feed/_common.php
+  only) and must be deployed + verified live before this build is
+  installed, or every tap falls back to the WebView.
+
 ## What the app includes (v1.0.6)
 
 - v1.0.6 (Phase 1.1 polish, from Sharif's phone screenshots of v1.0.5):
@@ -33,8 +58,11 @@ package: `api/app/`, `admin/app-manager.php`, `database/app-schema.sql`.
   Tournaments previews. Match cards mirror the site card (format badges
   with the site's colours, TEST Day N, match-label badge, Lineup
   Announced, football big-score + minute clock with frozen HT, cricket
-  innings/toss/result lines, countdowns ticking once a second). Tapping
-  a card opens its page in the existing WebView; Channels/Tournaments
+  innings/toss/result lines, countdowns ticking once a second). Since
+  v1.0.7, tapping a match/event/channel card opens the native player
+  (direct playback, WebView fallback when nothing plays natively);
+  tournament cards, banners and View All still open the WebView.
+  Channels/Tournaments
   bottom-nav, the drawer, back behaviour (a page opened from home
   returns to the native home), splash and maintenance handling are
   unchanged apart from the stated additions. Images load with a tiny
