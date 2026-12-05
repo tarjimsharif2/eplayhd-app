@@ -31,6 +31,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -169,10 +170,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Native player result: when StreamPlayerActivity cannot play
+     * natively (no direct server, old feed, total failure) it
+     * finishes with fallback=true and the WebView opens the same
+     * page exactly as a tap did before v1.0.7.
+     */
+    private val streamPlayerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                val data = result.data
+                if (data?.getBooleanExtra(StreamPlayerActivity.EXTRA_FALLBACK, false) == true) {
+                    data.getStringExtra(StreamPlayerActivity.EXTRA_WEB_URL)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { openHomeUrl(it) }
+                }
+            }
+        }
+
     private fun setupNativeHome() {
         val adapter = HomeAdapter(
             onOpenUrl = { url -> openHomeUrl(url) },
-            onOpenExternal = { url -> openExternalUrl(url) }
+            onOpenExternal = { url -> openExternalUrl(url) },
+            onPlay = { kind, slug, title, webUrl ->
+                streamPlayerLauncher.launch(
+                    StreamPlayerActivity.newIntent(this, kind, slug, title, webUrl)
+                )
+            }
         )
         homeAdapter = adapter
         val grid = GridLayoutManager(this, HomeAdapter.SPAN_COUNT)
