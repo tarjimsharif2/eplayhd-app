@@ -132,7 +132,8 @@ internal sealed interface HomeItem {
 
 class HomeAdapter(
     private val onOpenUrl: (String) -> Unit,
-    private val onOpenExternal: (String) -> Unit
+    private val onOpenExternal: (String) -> Unit,
+    private val onPlay: (kind: String, slug: String, title: String, webUrl: String) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
@@ -358,8 +359,21 @@ class HomeAdapter(
     internal fun openMatch(match: FeedMatch) {
         // Site link rule: page_type "page" opens the match page; otherwise
         // a match_link opens externally; otherwise the match page.
+        // Native player (v1.0.7): playable matches open in
+        // StreamPlayerActivity; it falls back to the WebView itself
+        // when no server can play natively.
         if (match.pageType == "page" || match.matchLink.isBlank()) {
-            if (match.webUrl.isNotBlank()) onOpenUrl(match.webUrl)
+            val slug = match.slug.ifBlank { match.id }
+            if (slug.isNotBlank()) {
+                onPlay(
+                    "match",
+                    slug,
+                    "${match.teamA.name} vs ${match.teamB.name}",
+                    match.webUrl
+                )
+            } else if (match.webUrl.isNotBlank()) {
+                onOpenUrl(match.webUrl)
+            }
         } else {
             onOpenExternal(match.matchLink)
         }
@@ -705,7 +719,7 @@ class HomeAdapter(
             )
             logoWrap.background = ovalBg(Color.parseColor("#1C2530"))
             view.setOnClickListener {
-                event?.let { if (it.webUrl.isNotBlank()) adapter.onOpenUrl(it.webUrl) }
+                event?.let { adapter.onPlay("event", it.slug, it.name, it.webUrl) }
             }
         }
 
@@ -1214,7 +1228,7 @@ class HomeAdapter(
                 Color.parseColor("#26303D")
             )
             view.setOnClickListener {
-                channel?.let { if (it.webUrl.isNotBlank()) adapter.onOpenUrl(it.webUrl) }
+                channel?.let { adapter.onPlay("channel", it.slug?.ifBlank { it.id } ?: it.id, it.name, it.webUrl) }
             }
         }
 
