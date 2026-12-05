@@ -141,7 +141,7 @@ class MainActivity : AppCompatActivity() {
             binding.homeProgressBar.visibility = View.VISIBLE
             binding.homeErrorView.visibility = View.GONE
         }
-        HomeFeed.fetch(query) { result ->
+        HomeFeed.fetch(this, query) { result ->
             // A slower earlier request (e.g. an older search) must not
             // overwrite a newer one that already returned.
             if (seq != homeFetchSeq) return@fetch

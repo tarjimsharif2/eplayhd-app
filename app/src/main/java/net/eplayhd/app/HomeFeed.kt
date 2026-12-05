@@ -1,5 +1,6 @@
 package net.eplayhd.app
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -206,17 +207,20 @@ object HomeFeed {
     }
 
     /** Fetches on a background thread; [callback] runs on the main thread. */
-    fun fetch(query: String, callback: (Result<HomeFeedData>) -> Unit) {
+    fun fetch(context: Context, query: String, callback: (Result<HomeFeedData>) -> Unit) {
         Thread {
-            val result = runCatching { fetchSync(query) }
+            val result = runCatching { fetchSync(context, query) }
             if (result.isFailure) {
-                Log.w("EPlayHD", "home feed failed: ${result.exceptionOrNull()?.message}")
+                // Never log the failure detail: it can embed a URL.
+                Log.w("EPlayHD", "home feed failed")
             }
             Handler(Looper.getMainLooper()).post { callback(result) }
         }.start()
     }
 
-    private fun fetchSync(query: String): HomeFeedData {
+    private fun fetchSync(context: Context, query: String): HomeFeedData {
+        // Capture tools must never see the feed request.
+        CaptureGuard.check(context)
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = URL(Api.FEED_URL + "home.php?q=" + encoded)
         val conn = (url.openConnection() as HttpURLConnection).apply {

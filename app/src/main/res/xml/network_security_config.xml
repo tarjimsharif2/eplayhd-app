@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.0.9 hardening: the app trusts system certificate authorities
+     ONLY. A user-installed CA (the way HttpCanary-style capture
+     apps intercept HTTPS) can never validate the app's own
+     connections. Cleartext HTTP stays forbidden, as it is by
+     default for this target SDK. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

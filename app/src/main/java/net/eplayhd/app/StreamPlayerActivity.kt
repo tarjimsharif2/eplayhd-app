@@ -1,26 +1,35 @@
 package net.eplayhd.app
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -29,6 +38,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -36,20 +46,33 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * Native stream player (v1.0.7, Phase 2): plays a match / channel /
- * event DIRECTLY from the origin URL in ExoPlayer — no video bytes
- * ever pass through eplayhd.net. Header values (Referer / Origin /
- * User-Agent) come automatically from the feed's 'direct' field for
- * that server row; rows with cookies or DRM material have no direct
- * field and fall back to the website player (WebView) instead.
+ * Native stream player (v1.0.7 direct-only playback, v1.0.9
+ * Sportzfy-style UI): plays a match / channel / event DIRECTLY
+ * from the origin URL in ExoPlayer — no video bytes ever pass
+ * through eplayhd.net. Header values (Referer / Origin /
+ * User-Agent) come automatically from the feed's 'direct' field
+ * for that server row; rows with cookies or DRM material have no
+ * direct field and fall back to the website player (WebView).
  *
- * Server chips switch servers without leaving. On a player error the
- * next attempt is tried, then the next server, then an error state
- * with Retry + "Open in web view". When no server can play natively
- * at all, the activity finishes immediately with the WebView
- * fallback result so the tap degrades exactly to the old behaviour.
- * An old feed (no 'direct' field) therefore never crashes and never
- * plays a proxy URL — it falls back to the WebView.
+ * UI (v1.0.9): every control is OVERLAID on the video — server
+ * chips with a checkmark on the selected server, a top-right icon
+ * row (reload, lock, PiP, aspect ratio, quality settings,
+ * fullscreen), centre rewind / play-pause / forward, a share
+ * button, and bottom progress + time + mute. In fullscreen the
+ * SAME overlay stays available over the fullscreen video, and the
+ * aspect ratio cycles fit / fill / zoom.
+ *
+ * Server chips switch servers without leaving. On a player error
+ * the next attempt is tried, then the next server, then an error
+ * state with Retry + "Open in web view". When no server can play
+ * natively at all, the activity finishes immediately with the
+ * WebView fallback result so the tap degrades exactly to the old
+ * behaviour. An old feed (no 'direct' field) therefore never
+ * crashes and never plays a proxy URL — it falls back.
+ *
+ * Security (v1.0.9): feed and page fetches are refused while a
+ * capture VPN / proxy / capture app is active (CaptureGuard), and
+ * no stream URL is ever logged.
  */
 @OptIn(UnstableApi::class)
 class StreamPlayerActivity : AppCompatActivity() {
@@ -72,18 +95,25 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var playerContainer: FrameLayout
-    private lateinit var headerView: View
+    private lateinit var controlsOverlay: View
     private lateinit var statusText: TextView
     private lateinit var loadingView: View
     private lateinit var loadingText: TextView
     private lateinit var errorView: View
     private lateinit var errorText: TextView
     private lateinit var chipsRow: LinearLayout
+    private lateinit var playPauseButton: ImageButton
+    private lateinit var unlockButton: ImageButton
+    private lateinit var seekBar: SeekBar
+    private lateinit var positionText: TextView
+    private lateinit var durationText: TextView
+    private lateinit var muteButton: ImageButton
 
     private var player: ExoPlayer? = null
     private var kind: String = "match"
     private var slug: String = ""
     private var webUrl: String = ""
+    private var streamTitle: String = "Live Stream"
 
     private var servers: List<FeedServerInfo> = emptyList()
     private var serversLoaded: Boolean = false
@@ -93,12 +123,38 @@ class StreamPlayerActivity : AppCompatActivity() {
     private var currentAttemptIndex: Int = 0
     private var generation: Int = 0
     private var isFullscreen: Boolean = false
+    private var locked: Boolean = false
+    private var muted: Boolean = false
+    private var pausedFromBackground: Boolean = false
+    private var aspectIndex: Int = 0
+    private val aspectModes = listOf(
+        "Fit" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
+        "Fill" to AspectRatioFrameLayout.RESIZE_MODE_FILL,
+        "Zoom" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val hideControlsRunnable = Runnable {
+        if (!locked && player?.isPlaying == true) hideControls()
+    }
+
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            updateProgress()
+            mainHandler.postDelayed(this, 500)
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            Log.w("EPlayHD", "stream player error: ${error.message}")
+            // Never log the error detail: it can embed a stream URL.
+            Log.w("EPlayHD", "stream player error")
             advanceAfterError()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            updatePlayPauseIcon()
+            if (isPlaying) scheduleHideControls() else mainHandler.removeCallbacks(hideControlsRunnable)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -108,6 +164,7 @@ class StreamPlayerActivity : AppCompatActivity() {
                     hideError()
                     val name = currentServerName()
                     statusText.text = if (name.isNotBlank()) "Playing via $name • Direct" else "Playing • Direct"
+                    updatePlayPauseIcon()
                 }
                 Player.STATE_BUFFERING -> {
                     hideError()
@@ -127,30 +184,70 @@ class StreamPlayerActivity : AppCompatActivity() {
         kind = intent.getStringExtra(EXTRA_KIND).orEmpty().ifBlank { "match" }
         slug = intent.getStringExtra(EXTRA_SLUG).orEmpty()
         webUrl = intent.getStringExtra(EXTRA_WEB_URL).orEmpty()
-        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Live Stream" }
+        streamTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Live Stream" }
 
         playerView = findViewById(R.id.streamPlayerView)
+        playerView.useController = false
         playerContainer = findViewById(R.id.streamPlayerContainer)
-        headerView = findViewById(R.id.streamHeader)
+        controlsOverlay = findViewById(R.id.streamControlsOverlay)
         statusText = findViewById(R.id.streamStatusText)
         loadingView = findViewById(R.id.streamLoadingView)
         loadingText = findViewById(R.id.streamLoadingText)
         errorView = findViewById(R.id.streamErrorView)
         errorText = findViewById(R.id.streamErrorText)
         chipsRow = findViewById(R.id.streamServerChips)
+        playPauseButton = findViewById(R.id.streamPlayPauseButton)
+        unlockButton = findViewById(R.id.streamUnlockButton)
+        seekBar = findViewById(R.id.streamSeekBar)
+        positionText = findViewById(R.id.streamPositionText)
+        durationText = findViewById(R.id.streamDurationText)
+        muteButton = findViewById(R.id.streamMuteButton)
 
-        findViewById<TextView>(R.id.streamTitleText).text = title
-        findViewById<Button>(R.id.streamBackButton).setOnClickListener { finish() }
-        findViewById<Button>(R.id.streamFullscreenButton).setOnClickListener {
+        findViewById<TextView>(R.id.streamTitleText).text = streamTitle
+        styleIconButton(findViewById(R.id.streamBackButton))
+        styleIconButton(findViewById(R.id.streamReloadButton))
+        styleIconButton(findViewById(R.id.streamLockButton))
+        styleIconButton(findViewById(R.id.streamPipButton))
+        styleIconButton(findViewById(R.id.streamAspectButton))
+        styleIconButton(findViewById(R.id.streamSettingsButton))
+        styleIconButton(findViewById(R.id.streamFullscreenButton))
+        styleIconButton(findViewById(R.id.streamShareButton))
+        styleIconButton(findViewById(R.id.streamRewindButton))
+        styleIconButton(playPauseButton)
+        styleIconButton(findViewById(R.id.streamForwardButton))
+        styleIconButton(muteButton)
+        styleIconButton(unlockButton)
+
+        findViewById<ImageButton>(R.id.streamBackButton).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.streamReloadButton).setOnClickListener { reloadCurrent() }
+        findViewById<ImageButton>(R.id.streamLockButton).setOnClickListener { setLocked(true) }
+        unlockButton.setOnClickListener { setLocked(false) }
+        findViewById<ImageButton>(R.id.streamPipButton).setOnClickListener { enterPip() }
+        findViewById<ImageButton>(R.id.streamAspectButton).setOnClickListener { cycleAspect() }
+        findViewById<ImageButton>(R.id.streamSettingsButton).setOnClickListener { showQualityDialog() }
+        findViewById<ImageButton>(R.id.streamFullscreenButton).setOnClickListener {
             setFullscreen(!isFullscreen)
         }
-        findViewById<Button>(R.id.streamRetryButton).setOnClickListener {
-            if (!serversLoaded) {
-                fetchServers()
-            } else if (currentServerIndex >= 0) {
-                switchServer(currentServerIndex)
+        findViewById<ImageButton>(R.id.streamShareButton).setOnClickListener { shareStream() }
+        findViewById<ImageButton>(R.id.streamRewindButton).setOnClickListener { seekBy(-10_000L) }
+        findViewById<ImageButton>(R.id.streamForwardButton).setOnClickListener { seekBy(10_000L) }
+        playPauseButton.setOnClickListener { togglePlayPause() }
+        muteButton.setOnClickListener { toggleMute() }
+
+        // Tap the video to show controls; tap empty overlay space to hide them.
+        playerView.setOnClickListener { if (!locked) showControls() }
+        controlsOverlay.setOnClickListener { hideControls() }
+
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) = Unit
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) {
+                val p = player ?: return
+                if (p.duration > 0) p.seekTo(seekBar.progress.toLong())
             }
-        }
+        })
+
+        findViewById<Button>(R.id.streamRetryButton).setOnClickListener { reloadCurrent() }
         findViewById<Button>(R.id.streamWebViewButton).setOnClickListener { finishWithFallback() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -164,6 +261,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         })
 
         resizePlayer()
+        mainHandler.post(progressRunnable)
         if (slug.isBlank()) {
             finishWithFallback()
             return
@@ -171,6 +269,196 @@ class StreamPlayerActivity : AppCompatActivity() {
         showLoading("Loading…")
         statusText.text = "Finding servers…"
         fetchServers()
+    }
+
+    // ---- overlaid controls ----
+
+    /** Translucent dark circle behind every overlaid icon button. */
+    private fun styleIconButton(button: ImageButton) {
+        button.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#80000000"))
+        }
+        button.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+    }
+
+    private fun showControls() {
+        if (locked) return
+        controlsOverlay.visibility = View.VISIBLE
+        scheduleHideControls()
+    }
+
+    private fun hideControls() {
+        controlsOverlay.visibility = View.GONE
+        mainHandler.removeCallbacks(hideControlsRunnable)
+    }
+
+    private fun scheduleHideControls() {
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        mainHandler.postDelayed(hideControlsRunnable, 3000)
+    }
+
+    private fun setLocked(value: Boolean) {
+        locked = value
+        if (value) {
+            hideControls()
+            unlockButton.visibility = View.VISIBLE
+        } else {
+            unlockButton.visibility = View.GONE
+            showControls()
+        }
+    }
+
+    private fun togglePlayPause() {
+        val p = player ?: return
+        if (p.isPlaying) p.pause() else p.play()
+        updatePlayPauseIcon()
+        scheduleHideControls()
+    }
+
+    private fun updatePlayPauseIcon() {
+        playPauseButton.setImageResource(
+            if (player?.isPlaying == true) android.R.drawable.ic_media_pause
+            else android.R.drawable.ic_media_play
+        )
+    }
+
+    private fun seekBy(deltaMs: Long) {
+        val p = player ?: return
+        val target = (p.currentPosition + deltaMs).coerceAtLeast(0L)
+        if (p.duration > 0) p.seekTo(target.coerceAtMost(p.duration)) else p.seekTo(target)
+        scheduleHideControls()
+    }
+
+    private fun toggleMute() {
+        val p = player ?: return
+        muted = !muted
+        p.volume = if (muted) 0f else 1f
+        muteButton.setImageResource(if (muted) R.drawable.ic_mute else R.drawable.ic_volume)
+        scheduleHideControls()
+    }
+
+    private fun cycleAspect() {
+        aspectIndex = (aspectIndex + 1) % aspectModes.size
+        val (label, mode) = aspectModes[aspectIndex]
+        playerView.resizeMode = mode
+        Toast.makeText(this, "Aspect: $label", Toast.LENGTH_SHORT).show()
+        scheduleHideControls()
+    }
+
+    private fun enterPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || player == null) return
+        try {
+            enterPictureInPictureMode(
+                PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            hideControls()
+            unlockButton.visibility = View.GONE
+        } else if (!locked) {
+            showControls()
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Fullscreen video the user walks away from shrinks into
+        // picture-in-picture instead of stopping (Floating Player).
+        if (isFullscreen && player?.isPlaying == true) enterPip()
+    }
+
+    private fun shareStream() {
+        val text = if (webUrl.isNotBlank()) "$streamTitle — $webUrl" else streamTitle
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, "Share"))
+        scheduleHideControls()
+    }
+
+    /** Quality picker: Auto + the heights the current stream offers. */
+    private fun showQualityDialog() {
+        val p = player ?: return
+        val heights = sortedSetOf<Int>()
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            val trackGroup = group.mediaTrackGroup
+            for (i in 0 until trackGroup.length) {
+                val h = trackGroup.getFormat(i).height
+                if (h > 0) heights.add(h)
+            }
+        }
+        val labels = ArrayList<String>()
+        val values = ArrayList<Int>()
+        labels.add("Auto")
+        values.add(0)
+        for (h in heights.sortedDescending()) {
+            labels.add("${h}p")
+            values.add(h)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Quality")
+            .setSingleChoiceItems(labels.toTypedArray(), 0) { dialog, which ->
+                val h = values[which]
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setMaxVideoSize(Int.MAX_VALUE, if (h == 0) Int.MAX_VALUE else h)
+                    .build()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        scheduleHideControls()
+    }
+
+    private fun updateProgress() {
+        val p = player ?: run {
+            positionText.text = formatTime(0)
+            durationText.text = "LIVE"
+            return
+        }
+        positionText.text = formatTime(p.currentPosition)
+        val duration = p.duration
+        if (duration > 0) {
+            durationText.text = formatTime(duration)
+            seekBar.isEnabled = true
+            seekBar.max = duration.toInt()
+            seekBar.progress = p.currentPosition.toInt().coerceIn(0, duration.toInt())
+        } else {
+            durationText.text = "LIVE"
+            seekBar.isEnabled = false
+            seekBar.max = 100
+            seekBar.progress = p.bufferedPercentage
+        }
+    }
+
+    private fun formatTime(ms: Long): String {
+        val totalSeconds = (ms / 1000).coerceAtLeast(0)
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%02d:%02d".format(minutes, seconds)
+        }
+    }
+
+    private fun reloadCurrent() {
+        if (!serversLoaded) {
+            fetchServers()
+        } else if (currentServerIndex >= 0) {
+            switchServer(currentServerIndex)
+        }
+        scheduleHideControls()
     }
 
     // ---- feed fetch (same null-safe org.json style as HomeFeed) ----
@@ -190,19 +478,25 @@ class StreamPlayerActivity : AppCompatActivity() {
                     serversLoaded = true
                     onServersLoaded()
                 }.onFailure { ex ->
-                    Log.w("EPlayHD", "match-servers failed: ${ex.message}")
                     showLoadingGone()
-                    showError(
-                        "Could not load servers. Check your connection and try again.",
-                        showRetry = true
-                    )
-                    statusText.text = "Servers unavailable"
+                    if (ex is CaptureBlockedException) {
+                        showError(CaptureGuard.BLOCK_MESSAGE, showRetry = true)
+                        statusText.text = "Blocked: capture tools active"
+                    } else {
+                        showError(
+                            "Could not load servers. Check your connection and try again.",
+                            showRetry = true
+                        )
+                        statusText.text = "Servers unavailable"
+                    }
                 }
             }
         }.start()
     }
 
     private fun fetchServersSync(fetchKind: String, fetchSlug: String): Pair<List<FeedServerInfo>, String> {
+        // Capture tools must never see the feed request.
+        CaptureGuard.check(this)
         val encoded = URLEncoder.encode(fetchSlug, "UTF-8")
         val url = URL(Api.FEED_URL + "match-servers.php?kind=" + fetchKind + "&slug=" + encoded)
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -309,12 +603,21 @@ class StreamPlayerActivity : AppCompatActivity() {
     private fun refreshChips() {
         for (i in 0 until chipsRow.childCount) {
             val chip = chipsRow.getChildAt(i) as? Button ?: continue
+            val server = servers.getOrNull(i) ?: continue
             val selected = i == currentServerIndex
+            chip.text = if (selected) "✓ ${server.name}" else server.name
+            chip.setTextColor(
+                Color.parseColor(if (selected) "#22D3EE" else "#F1F5F9")
+            )
             chip.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 20f * resources.displayMetrics.density
-                setColor(Color.parseColor(if (selected) "#F97316" else "#1C2530"))
-                setStroke(1, Color.parseColor("#26303D"))
+                setColor(Color.parseColor(if (selected) "#CC1C2530" else "#991C2530"))
+                if (selected) {
+                    setStroke(dp(2), Color.parseColor("#22D3EE"))
+                } else {
+                    setStroke(1, Color.parseColor("#26303D"))
+                }
             }
         }
     }
@@ -379,6 +682,8 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     private fun fetchPageText(pageUrl: String, direct: DirectInfo): String {
+        // Refuse the page fetch while capture tools are active.
+        if (CaptureGuard.isCaptureActive(this)) return ""
         val conn = (URL(pageUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
@@ -435,6 +740,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         exoPlayer.playWhenReady = true
         playerView.player = exoPlayer
         player = exoPlayer
+        updatePlayPauseIcon()
     }
 
     private fun advanceAfterError() {
@@ -524,12 +830,10 @@ class StreamPlayerActivity : AppCompatActivity() {
         } else {
             View.SYSTEM_UI_FLAG_VISIBLE
         }
-        headerView.visibility = if (on) View.GONE else View.VISIBLE
-        statusText.visibility = if (on) View.GONE else View.VISIBLE
-        chipsRow.parent?.let { (it as? View)?.visibility = if (on) View.GONE else View.VISIBLE }
-        findViewById<Button>(R.id.streamFullscreenButton).text =
-            if (on) "Exit fullscreen" else "Fullscreen"
+        // The overlaid controls (chips included) stay exactly where
+        // they are: the container grows to fullscreen around them.
         resizePlayer()
+        if (!locked) showControls()
     }
 
     private fun resizePlayer() {
@@ -558,17 +862,25 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        // Entering picture-in-picture fires onPause too: keep playing.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) return
+        pausedFromBackground = player?.isPlaying == true
         player?.pause()
     }
 
     override fun onResume() {
         super.onResume()
-        player?.play()
+        if (pausedFromBackground) {
+            player?.play()
+            pausedFromBackground = false
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         generation++
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        mainHandler.removeCallbacks(progressRunnable)
         releasePlayer()
     }
 }
