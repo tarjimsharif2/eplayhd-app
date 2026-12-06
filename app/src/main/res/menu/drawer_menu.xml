@@ -5,6 +5,9 @@
             android:id="@+id/drawer_network_stream"
             android:title="Network Stream" />
         <item
+            android:id="@+id/drawer_tv_mode"
+            android:title="TV Mode" />
+        <item
             android:id="@+id/drawer_share"
             android:title="Share Our App" />
         <item
