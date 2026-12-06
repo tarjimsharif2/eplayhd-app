@@ -33,6 +33,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -66,6 +67,12 @@ class MainActivity : AppCompatActivity() {
     private var homeQuery = ""
     private var homeFetchSeq = 0
     private var suppressBottomNavCallback = false
+
+    // ---- App info (Notice / Join Us / Copyright / Email): values
+    // the admin sets in App Manager, fetched from the feed and
+    // cached. Starts empty: the matching drawer items stay hidden
+    // until values arrive from the cache or the feed. ----
+    private var appInfo: AppInfo = AppInfo.EMPTY
 
     // ---- Native Channels / Tournaments / TV Mode lists (Stitch) ----
     private var listsAdapter: ListsAdapter? = null
@@ -426,7 +433,10 @@ class MainActivity : AppCompatActivity() {
         binding.homeSwipeRefresh.setColorSchemeColors(
             ContextCompat.getColor(this, R.color.primary)
         )
-        binding.homeSwipeRefresh.setOnRefreshListener { loadHomeFeed(homeQuery) }
+        binding.homeSwipeRefresh.setOnRefreshListener {
+            loadHomeFeed(homeQuery)
+            refreshAppInfo()
+        }
         binding.homeRetryButton.setOnClickListener { loadHomeFeed(homeQuery) }
     }
 
@@ -445,7 +455,10 @@ class MainActivity : AppCompatActivity() {
         binding.listSwipeRefresh.setColorSchemeColors(
             ContextCompat.getColor(this, R.color.primary)
         )
-        binding.listSwipeRefresh.setOnRefreshListener { reloadCurrentList() }
+        binding.listSwipeRefresh.setOnRefreshListener {
+            reloadCurrentList()
+            refreshAppInfo()
+        }
         binding.listRetryButton.setOnClickListener { reloadCurrentList() }
     }
 
@@ -470,6 +483,90 @@ class MainActivity : AppCompatActivity() {
     private fun updateBellBadge() {
         val unread = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("push_unread", 0)
         binding.bellDot.visibility = if (unread > 0) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * App info drawer items: each shows only when the admin has set
+     * its value. Cached values apply immediately at launch; the feed
+     * fetch refreshes them without blocking the home feed.
+     */
+    private fun applyAppInfoVisibility() {
+        val menu = binding.navView.menu
+        menu.findItem(R.id.drawer_notice).isVisible = appInfo.showNotice
+        menu.findItem(R.id.drawer_join_us).isVisible = !appInfo.joinLinks.isEmpty
+        menu.findItem(R.id.drawer_copyright).isVisible = appInfo.copyrightText.isNotBlank()
+        menu.findItem(R.id.drawer_email).isVisible = appInfo.contactEmail.isNotBlank()
+    }
+
+    private fun refreshAppInfo() {
+        AppInfoStore.fetch(this) { info ->
+            if (isFinishing || isDestroyed) return@fetch
+            appInfo = info
+            applyAppInfoVisibility()
+        }
+    }
+
+    /**
+     * Notice / Copyright dialogs: plain themed dialogs, so they stay
+     * on the dark Stitch palette — no hardcoded light backgrounds.
+     * The drawer is already closed by the item-selected listener
+     * before any dialog is shown.
+     */
+    private fun showAppInfoDialog(title: String, message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun showNoticeDialog() {
+        if (!appInfo.showNotice) return
+        showAppInfoDialog(
+            appInfo.noticeTitle.ifBlank { "Notice" },
+            appInfo.noticeText
+        )
+    }
+
+    private fun showCopyrightDialog() {
+        if (appInfo.copyrightText.isBlank()) return
+        showAppInfoDialog("Copyright", appInfo.copyrightText)
+    }
+
+    private fun showJoinUsDialog() {
+        val entries = appInfo.joinLinks.entries()
+        if (entries.isEmpty()) return
+        val labels = entries.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Join Us")
+            .setItems(labels) { dialog, which ->
+                val url = entries[which].second
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {
+                }
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openContactEmail() {
+        val email = appInfo.contactEmail
+        if (email.isBlank()) return
+        try {
+            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("mailto:$email")
+            }
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(Intent.createChooser(intent, "Email"))
+            } else {
+                // No mail app: show the address instead of failing.
+                Toast.makeText(this, email, Toast.LENGTH_LONG).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, email, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun hideSplash() {
@@ -627,6 +724,12 @@ class MainActivity : AppCompatActivity() {
 
         // Native drawer menu, Sportzfy-style.
         binding.navView.menu.findItem(R.id.drawer_floating).isChecked = floatingEnabled()
+        // App info items start from the cache (hidden when nothing is
+        // cached yet) and refresh from the feed without blocking the
+        // home feed load below.
+        appInfo = AppInfoStore.load(this)
+        applyAppInfoVisibility()
+        refreshAppInfo()
         binding.navView.setNavigationItemSelectedListener { item ->
             binding.drawerLayout.closeDrawer(GravityCompat.START)
             when (item.itemId) {
@@ -636,6 +739,22 @@ class MainActivity : AppCompatActivity() {
                 }
                 R.id.drawer_tv_mode -> {
                     showNativeList(ListsAdapter.KIND_TV)
+                    true
+                }
+                R.id.drawer_notice -> {
+                    showNoticeDialog()
+                    true
+                }
+                R.id.drawer_join_us -> {
+                    showJoinUsDialog()
+                    true
+                }
+                R.id.drawer_copyright -> {
+                    showCopyrightDialog()
+                    true
+                }
+                R.id.drawer_email -> {
+                    openContactEmail()
                     true
                 }
                 R.id.drawer_share -> {
