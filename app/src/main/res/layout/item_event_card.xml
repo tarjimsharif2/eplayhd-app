@@ -2,7 +2,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="6dp"
+    android:layout_marginStart="16dp"
+    android:layout_marginTop="6dp"
+    android:layout_marginEnd="16dp"
+    android:layout_marginBottom="6dp"
     android:orientation="vertical"
     android:padding="16dp">
 
@@ -31,7 +34,7 @@
                 android:gravity="center"
                 android:text="E"
                 android:textColor="@color/text_secondary"
-                android:textSize="18sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
         </FrameLayout>
 
@@ -47,8 +50,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:breakStrategy="simple"
+                android:letterSpacing="0.01"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -56,7 +60,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="@color/text_secondary"
-                android:textSize="13sp"
+                android:textSize="11sp"
                 android:visibility="gone" />
 
             <TextView
@@ -64,17 +68,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp"
+                android:textSize="10sp"
                 android:visibility="gone" />
         </LinearLayout>
 
         <TextView
+            android:id="@+id/eventTypeLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingStart="6dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="2dp"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
             android:text="EVENT"
             android:textColor="@color/text_secondary"
             android:textSize="10sp"
@@ -96,7 +101,7 @@
             android:paddingTop="4dp"
             android:paddingEnd="12dp"
             android:paddingBottom="4dp"
-            android:textSize="12sp"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
@@ -122,7 +127,7 @@
         android:layout_marginTop="10dp"
         android:maxLines="2"
         android:textColor="@color/text_secondary"
-        android:textSize="13sp"
+        android:textSize="11sp"
         android:visibility="gone" />
 
     <LinearLayout
@@ -140,7 +145,7 @@
             android:layout_height="wrap_content"
             android:text="00"
             android:textColor="@color/text_primary"
-            android:textSize="14sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
@@ -148,7 +153,7 @@
             android:layout_height="wrap_content"
             android:text=" HRS : "
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <TextView
             android:id="@+id/eventCountdownM"
@@ -156,7 +161,7 @@
             android:layout_height="wrap_content"
             android:text="00"
             android:textColor="@color/text_primary"
-            android:textSize="14sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
@@ -164,7 +169,7 @@
             android:layout_height="wrap_content"
             android:text=" MIN : "
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <TextView
             android:id="@+id/eventCountdownS"
@@ -172,7 +177,7 @@
             android:layout_height="wrap_content"
             android:text="00"
             android:textColor="@color/text_primary"
-            android:textSize="14sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
@@ -180,7 +185,7 @@
             android:layout_height="wrap_content"
             android:text=" SEC"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
     </LinearLayout>
 
     <TextView
@@ -188,7 +193,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:textSize="13sp"
+        android:textSize="11sp"
         android:textStyle="bold"
         android:visibility="gone" />
 </LinearLayout>
