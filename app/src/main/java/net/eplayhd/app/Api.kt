@@ -1,1 +1,194 @@
-cGFja2FnZSBuZXQuZXBsYXloZC5hcHAKCmltcG9ydCBhbmRyb2lkLmNvbnRlbnQuQ29udGV4dAppbXBvcnQgYW5kcm9pZC5vcy5IYW5kbGVyCmltcG9ydCBhbmRyb2lkLm9zLkxvb3BlcgppbXBvcnQgYW5kcm9pZC51dGlsLkxvZwppbXBvcnQgb3JnLmpzb24uSlNPTk9iamVjdAppbXBvcnQgamF2YS5uZXQuSHR0cFVSTENvbm5lY3Rpb24KaW1wb3J0IGphdmEubmV0LlVSTAoKLyoqCiAqIEJhc2UgVVJMIGZvciB0aGUgYXBwJ3Mgb3duIEFQSSAoZGV2aWNlIHJlZ2lzdHJhdGlvbiwgdXBkYXRlCiAqIGNoZWNrcykuIFRoaXMgbGl2ZXMgb24gbXkuZXBsYXloZC5uZXQsIE5PVCBvbiBlcGxheWhkLm5ldDogdGhlCiAqIGVuZHBvaW50cyB3ZXJlIGRlcGxveWVkIHRoZXJlIGFuZCBlcGxheWhkLm5ldCBtdXN0IG5vdCBiZSB0b3VjaGVkLgogKiBUaGUgV2ViVmlldyBpdHNlbGYgc3RpbGwgbG9hZHMgaHR0cHM6Ly9lcGxheWhkLm5ldC8uCiAqLwpvYmplY3QgQXBpIHsKICAgIGNvbnN0IHZhbCBCQVNFX1VSTCA9ICJodHRwczovL215LmVwbGF5aGQubmV0L2FwaS9hcHAvIgoKICAgIC8qKiBSZWFkLW9ubHkgaG9tZSBmZWVkIChiYW5uZXJzLCBtYXRjaGVzLCBldmVudHMsIHByZXZpZXdzKS4gKi8KICAgIGNvbnN0IHZhbCBGRUVEX1VSTCA9ICJodHRwczovL215LmVwbGF5aGQubmV0L2FwaS9mZWVkLyIKfQoKLyoqCiAqIEpvaW4tVXMgbGlua3MgdGhlIGFkbWluIHNldHMgaW4gQXBwIE1hbmFnZXIgKEFwcCBpbmZvIGNhcmQpLgogKiBFdmVyeSBsaW5rIGlzIG9wdGlvbmFsOyBlbXB0eSBsaW5rcyBhcmUgb21pdHRlZCBieSB0aGUgZmVlZC4KICovCmRhdGEgY2xhc3MgSm9pbkxpbmtzKAogICAgdmFsIHRlbGVncmFtOiBTdHJpbmcgPSAiIiwKICAgIHZhbCB3aGF0c2FwcDogU3RyaW5nID0gIiIsCiAgICB2YWwgZmFjZWJvb2s6IFN0cmluZyA9ICIiLAogICAgdmFsIHlvdXR1YmU6IFN0cmluZyA9ICIiCikgewogICAgLyoqIExhYmVsICsgVVJMIHBhaXJzIGZvciB0aGUgbGlua3MgdGhhdCBhcmUgc2V0LCBpbiBwYW5lbCBvcmRlci4gKi8KICAgIGZ1biBlbnRyaWVzKCk6IExpc3Q8UGFpcjxTdHJpbmcsIFN0cmluZz4+IHsKICAgICAgICB2YWwgb3V0ID0gQXJyYXlMaXN0PFBhaXI8U3RyaW5nLCBTdHJpbmc+PigpCiAgICAgICAgaWYgKHRlbGVncmFtLmlzTm90QmxhbmsoKSkgb3V0LmFkZCgiVGVsZWdyYW0iIHRvIHRlbGVncmFtKQogICAgICAgIGlmICh3aGF0c2FwcC5pc05vdEJsYW5rKCkpIG91dC5hZGQoIldoYXRzQXBwIiB0byB3aGF0c2FwcCkKICAgICAgICBpZiAoZmFjZWJvb2suaXNOb3RCbGFuaygpKSBvdXQuYWRkKCJGYWNlYm9vayIgdG8gZmFjZWJvb2spCiAgICAgICAgaWYgKHlvdXR1YmUuaXNOb3RCbGFuaygpKSBvdXQuYWRkKCJZb3VUdWJlIiB0byB5b3V0dWJlKQogICAgICAgIHJldHVybiBvdXQKICAgIH0KCiAgICB2YWwgaXNFbXB0eTogQm9vbGVhbiBnZXQoKSA9IGVudHJpZXMoKS5pc0VtcHR5KCkKfQoKLyoqCiAqIEFwcCBpbmZvIGZyb20gdGhlIGZlZWQgKGNocm9tZS5waHAgImFwcF9pbmZvIiwgZmVkIGJ5IHRoZSBBcHAKICogTWFuYWdlciBBcHAgaW5mbyBjYXJkKS4gQWxsIHZhbHVlcyBhcmUgYWRtaW4tc2V0IGRpc3BsYXkgc3RyaW5nczoKICogbm90aGluZyBoZXJlIGlzIGV2ZXIgaGFyZGNvZGVkIGluIHRoZSBhcHAuIEVtcHR5IG1lYW5zICJub3Qgc2V0IgogKiDigJQgdGhlIGRyYXdlciBoaWRlcyB0aGUgbWF0Y2hpbmcgaXRlbS4KICovCmRhdGEgY2xhc3MgQXBwSW5mbygKICAgIHZhbCBjb250YWN0RW1haWw6IFN0cmluZyA9ICIiLAogICAgdmFsIGNvcHlyaWdodFRleHQ6IFN0cmluZyA9ICIiLAogICAgdmFsIG5vdGljZUVuYWJsZWQ6IEJvb2xlYW4gPSBmYWxzZSwKICAgIHZhbCBub3RpY2VUaXRsZTogU3RyaW5nID0gIiIsCiAgICB2YWwgbm90aWNlVGV4dDogU3RyaW5nID0gIiIsCiAgICB2YWwgam9pbkxpbmtzOiBKb2luTGlua3MgPSBKb2luTGlua3MoKQopIHsKICAgIC8qKiBBIG5vdGljZSBzaG93cyBvbmx5IHdoZW4gdGhlIGFkbWluIGVuYWJsZWQgaXQgQU5EIHdyb3RlIHRleHQuICovCiAgICB2YWwgc2hvd05vdGljZTogQm9vbGVhbiBnZXQoKSA9IG5vdGljZUVuYWJsZWQgJiYgbm90aWNlVGV4dC5pc05vdEJsYW5rKCkKCiAgICBjb21wYW5pb24gb2JqZWN0IHsKICAgICAgICB2YWwgRU1QVFkgPSBBcHBJbmZvKCkKICAgIH0KfQoKLyoqCiAqIEZldGNoZXMgY2hyb21lLnBocCdzIGFwcF9pbmZvIChzYW1lIGd1YXJkZWQgZmV0Y2ggcGF0aCBhcyB0aGUKICogaG9tZSBmZWVkLCBzbyBWUE4vY2FwdHVyZSBibG9ja2luZyBiZWhhdmVzIGlkZW50aWNhbGx5KSBhbmQKICogY2FjaGVzIHRoZSB2YWx1ZXMgaW4gdGhlIGFwcCdzIFNoYXJlZFByZWZlcmVuY2VzLiBPbiBhbnkgZmV0Y2gKICogZmFpbHVyZSwgb3Igd2hlbiBhcHBfaW5mbyBpcyBtaXNzaW5nLCB0aGUgbGFzdCBjYWNoZWQgdmFsdWVzIGFyZQogKiBrZXB0OyBvbiBmaXJzdCBydW4gd2l0aCBubyBjYWNoZSB0aGUgZGVmYXVsdHMgYXJlIGFsbCBlbXB0eS4KICogUGFyc2luZyBpcyBwZXItZmllbGQgbnVsbC1zYWZlOiBhIG1hbGZvcm1lZCBvciBwYXJ0aWFsIGFwcF9pbmZvCiAqIGRlZ3JhZGVzIHRvIGRlZmF1bHRzIGluc3RlYWQgb2YgY3Jhc2hpbmcuCiAqLwpvYmplY3QgQXBwSW5mb1N0b3JlIHsKCiAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfRU1BSUwgPSAiYXBwaW5mb19jb250YWN0X2VtYWlsIgogICAgcHJpdmF0ZSBjb25zdCB2YWwgS0VZX0NPUFlSSUdIVCA9ICJhcHBpbmZvX2NvcHlyaWdodF90ZXh0IgogICAgcHJpdmF0ZSBjb25zdCB2YWwgS0VZX05PVElDRV9FTkFCTEVEID0gImFwcGluZm9fbm90aWNlX2VuYWJsZWQiCiAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfTk9USUNFX1RJVExFID0gImFwcGluZm9fbm90aWNlX3RpdGxlIgogICAgcHJpdmF0ZSBjb25zdCB2YWwgS0VZX05PVElDRV9URVhUID0gImFwcGluZm9fbm90aWNlX3RleHQiCiAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfSk9JTl9URUxFR1JBTSA9ICJhcHBpbmZvX2pvaW5fdGVsZWdyYW0iCiAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfSk9JTl9XSEFUU0FQUCA9ICJhcHBpbmZvX2pvaW5fd2hhdHNhcHAiCiAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfSk9JTl9GQUNFQk9PSyA9ICJhcHBpbmZvX2pvaW5fZmFjZWJvb2siCiAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfSk9JTl9ZT1VUVUJFID0gImFwcGluZm9fam9pbl95b3V0dWJlIgoKICAgIGZ1biBsb2FkKGNvbnRleHQ6IENvbnRleHQpOiBBcHBJbmZvIHsKICAgICAgICB2YWwgcHJlZnMgPSBjb250ZXh0LmdldFNoYXJlZFByZWZlcmVuY2VzKE1haW5BY3Rpdml0eS5QUkVGUywgQ29udGV4dC5NT0RFX1BSSVZBVEUpCiAgICAgICAgcmV0dXJuIEFwcEluZm8oCiAgICAgICAgICAgIGNvbnRhY3RFbWFpbCA9IHByZWZzLmdldFN0cmluZyhLRVlfRU1BSUwsICIiKSA/OiAiIiwKICAgICAgICAgICAgY29weXJpZ2h0VGV4dCA9IHByZWZzLmdldFN0cmluZyhLRVlfQ09QWVJJR0hULCAiIikgPzogIiIsCiAgICAgICAgICAgIG5vdGljZUVuYWJsZWQgPSBwcmVmcy5nZXRCb29sZWFuKEtFWV9OT1RJQ0VfRU5BQkxFRCwgZmFsc2UpLAogICAgICAgICAgICBub3RpY2VUaXRsZSA9IHByZWZzLmdldFN0cmluZyhLRVlfTk9USUNFX1RJVExFLCAiIikgPzogIiIsCiAgICAgICAgICAgIG5vdGljZVRleHQgPSBwcmVmcy5nZXRTdHJpbmcoS0VZX05PVElDRV9URVhULCAiIikgPzogIiIsCiAgICAgICAgICAgIGpvaW5MaW5rcyA9IEpvaW5MaW5rcygKICAgICAgICAgICAgICAgIHRlbGVncmFtID0gcHJlZnMuZ2V0U3RyaW5nKEtFWV9KT0lOX1RFTEVHUkFNLCAiIikgPzogIiIsCiAgICAgICAgICAgICAgICB3aGF0c2FwcCA9IHByZWZzLmdldFN0cmluZyhLRVlfSk9JTl9XSEFUU0FQUCwgIiIpID86ICIiLAogICAgICAgICAgICAgICAgZmFjZWJvb2sgPSBwcmVmcy5nZXRTdHJpbmcoS0VZX0pPSU5fRkFDRUJPT0ssICIiKSA/OiAiIiwKICAgICAgICAgICAgICAgIHlvdXR1YmUgPSBwcmVmcy5nZXRTdHJpbmcoS0VZX0pPSU5fWU9VVFVCRSwgIiIpID86ICIiCiAgICAgICAgICAgICkKICAgICAgICApCiAgICB9CgogICAgcHJpdmF0ZSBmdW4gc2F2ZShjb250ZXh0OiBDb250ZXh0LCBpbmZvOiBBcHBJbmZvKSB7CiAgICAgICAgY29udGV4dC5nZXRTaGFyZWRQcmVmZXJlbmNlcyhNYWluQWN0aXZpdHkuUFJFRlMsIENvbnRleHQuTU9ERV9QUklWQVRFKS5lZGl0KCkKICAgICAgICAgICAgLnB1dFN0cmluZyhLRVlfRU1BSUwsIGluZm8uY29udGFjdEVtYWlsKQogICAgICAgICAgICAucHV0U3RyaW5nKEtFWV9DT1BZUklHSFQsIGluZm8uY29weXJpZ2h0VGV4dCkKICAgICAgICAgICAgLnB1dEJvb2xlYW4oS0VZX05PVElDRV9FTkFCTEVELCBpbmZvLm5vdGljZUVuYWJsZWQpCiAgICAgICAgICAgIC5wdXRTdHJpbmcoS0VZX05PVElDRV9USVRMRSwgaW5mby5ub3RpY2VUaXRsZSkKICAgICAgICAgICAgLnB1dFN0cmluZyhLRVlfTk9USUNFX1RFWFQsIGluZm8ubm90aWNlVGV4dCkKICAgICAgICAgICAgLnB1dFN0cmluZyhLRVlfSk9JTl9URUxFR1JBTSwgaW5mby5qb2luTGlua3MudGVsZWdyYW0pCiAgICAgICAgICAgIC5wdXRTdHJpbmcoS0VZX0pPSU5fV0hBVFNBUFAsIGluZm8uam9pbkxpbmtzLndoYXRzYXBwKQogICAgICAgICAgICAucHV0U3RyaW5nKEtFWV9KT0lOX0ZBQ0VCT09LLCBpbmZvLmpvaW5MaW5rcy5mYWNlYm9vaykKICAgICAgICAgICAgLnB1dFN0cmluZyhLRVlfSk9JTl9ZT1VUVUJFLCBpbmZvLmpvaW5MaW5rcy55b3V0dWJlKQogICAgICAgICAgICAuYXBwbHkoKQogICAgfQoKICAgIC8qKiBGZXRjaGVzIG9uIGEgYmFja2dyb3VuZCB0aHJlYWQ7IFtjYWxsYmFja10gcnVucyBvbiB0aGUgbWFpbiB0aHJlYWQuICovCiAgICBmdW4gZmV0Y2goY29udGV4dDogQ29udGV4dCwgY2FsbGJhY2s6IChBcHBJbmZvKSAtPiBVbml0KSB7CiAgICAgICAgVGhyZWFkIHsKICAgICAgICAgICAgdmFsIGZldGNoZWQgPSBydW5DYXRjaGluZyB7IGZldGNoU3luYyhjb250ZXh0KSB9LmdldE9yTnVsbCgpCiAgICAgICAgICAgIGlmIChmZXRjaGVkICE9IG51bGwpIHsKICAgICAgICAgICAgICAgIHNhdmUoY29udGV4dCwgZmV0Y2hlZCkKICAgICAgICAgICAgfSBlbHNlIHsKICAgICAgICAgICAgICAgIC8vIE5ldmVyIGxvZyB0aGUgZmFpbHVyZSBkZXRhaWw6IGl0IGNhbiBlbWJlZCBhIFVSTC4KICAgICAgICAgICAgICAgIExvZy53KCJFUGxheUhEIiwgImFwcCBpbmZvIGZldGNoIGZhaWxlZCIpCiAgICAgICAgICAgIH0KICAgICAgICAgICAgdmFsIHJlc3VsdCA9IGZldGNoZWQgPzogbG9hZChjb250ZXh0KQogICAgICAgICAgICBIYW5kbGVyKExvb3Blci5nZXRNYWluTG9vcGVyKCkpLnBvc3QgeyBjYWxsYmFjayhyZXN1bHQpIH0KICAgICAgICB9LnN0YXJ0KCkKICAgIH0KCiAgICBwcml2YXRlIGZ1biBmZXRjaFN5bmMoY29udGV4dDogQ29udGV4dCk6IEFwcEluZm8gewogICAgICAgIC8vIENhcHR1cmUgdG9vbHMgbXVzdCBuZXZlciBzZWUgdGhlIGZlZWQgcmVxdWVzdC4KICAgICAgICBDYXB0dXJlR3VhcmQuY2hlY2soY29udGV4dCkKICAgICAgICB2YWwgdXJsID0gVVJMKEFwaS5GRUVEX1VSTCArICJjaHJvbWUucGhwIikKICAgICAgICB2YWwgY29ubiA9ICh1cmwub3BlbkNvbm5lY3Rpb24oKSBhcyBIdHRwVVJMQ29ubmVjdGlvbikuYXBwbHkgewogICAgICAgICAgICByZXF1ZXN0TWV0aG9kID0gIkdFVCIKICAgICAgICAgICAgY29ubmVjdFRpbWVvdXQgPSAxMF8wMDAKICAgICAgICAgICAgcmVhZFRpbWVvdXQgPSAxMF8wMDAKICAgICAgICB9CiAgICAgICAgdHJ5IHsKICAgICAgICAgICAgdmFsIGNvZGUgPSBjb25uLnJlc3BvbnNlQ29kZQogICAgICAgICAgICBpZiAoY29kZSAhaW4gMjAwLi4yOTkpIHRocm93IElsbGVnYWxTdGF0ZUV4Y2VwdGlvbigiRmVlZCBIVFRQICRjb2RlIikKICAgICAgICAgICAgdmFsIHRleHQgPSBjb25uLmlucHV0U3RyZWFtLmJ1ZmZlcmVkUmVhZGVyKCkucmVhZFRleHQoKQogICAgICAgICAgICB2YWwganNvbiA9IEpTT05PYmplY3QodGV4dCkKICAgICAgICAgICAgaWYgKCFqc29uLm9wdEJvb2xlYW4oInN1Y2Nlc3MiLCBmYWxzZSkpIHsKICAgICAgICAgICAgICAgIHRocm93IElsbGVnYWxTdGF0ZUV4Y2VwdGlvbihqc29uLm9wdFN0cmluZygiZXJyb3IiLCAiRmVlZCB1bmF2YWlsYWJsZSIpKQogICAgICAgICAgICB9CiAgICAgICAgICAgIHZhbCBpbmZvT2JqID0ganNvbi5vcHRKU09OT2JqZWN0KCJhcHBfaW5mbyIpCiAgICAgICAgICAgICAgICA/OiB0aHJvdyBJbGxlZ2FsU3RhdGVFeGNlcHRpb24oImFwcF9pbmZvIG1pc3NpbmciKQogICAgICAgICAgICByZXR1cm4gcGFyc2UoaW5mb09iaikKICAgICAgICB9IGZpbmFsbHkgewogICAgICAgICAgICBjb25uLmRpc2Nvbm5lY3QoKQogICAgICAgIH0KICAgIH0KCiAgICBwcml2YXRlIGZ1biBwYXJzZShvYmo6IEpTT05PYmplY3QpOiBBcHBJbmZvIHsKICAgICAgICB2YWwgbGlua3NPYmogPSBvYmoub3B0SlNPTk9iamVjdCgiam9pbl9saW5rcyIpCiAgICAgICAgcmV0dXJuIEFwcEluZm8oCiAgICAgICAgICAgIGNvbnRhY3RFbWFpbCA9IHN0ck9yRW1wdHkob2JqLCAiY29udGFjdF9lbWFpbCIpLAogICAgICAgICAgICBjb3B5cmlnaHRUZXh0ID0gc3RyT3JFbXB0eShvYmosICJjb3B5cmlnaHRfdGV4dCIpLAogICAgICAgICAgICBub3RpY2VFbmFibGVkID0gYm9vbChvYmosICJub3RpY2VfZW5hYmxlZCIpLAogICAgICAgICAgICBub3RpY2VUaXRsZSA9IHN0ck9yRW1wdHkob2JqLCAibm90aWNlX3RpdGxlIiksCiAgICAgICAgICAgIG5vdGljZVRleHQgPSBzdHJPckVtcHR5KG9iaiwgIm5vdGljZV90ZXh0IiksCiAgICAgICAgICAgIGpvaW5MaW5rcyA9IEpvaW5MaW5rcygKICAgICAgICAgICAgICAgIHRlbGVncmFtID0gaWYgKGxpbmtzT2JqICE9IG51bGwpIHN0ck9yRW1wdHkobGlua3NPYmosICJ0ZWxlZ3JhbSIpIGVsc2UgIiIsCiAgICAgICAgICAgICAgICB3aGF0c2FwcCA9IGlmIChsaW5rc09iaiAhPSBudWxsKSBzdHJPckVtcHR5KGxpbmtzT2JqLCAid2hhdHNhcHAiKSBlbHNlICIiLAogICAgICAgICAgICAgICAgZmFjZWJvb2sgPSBpZiAobGlua3NPYmogIT0gbnVsbCkgc3RyT3JFbXB0eShsaW5rc09iaiwgImZhY2Vib29rIikgZWxzZSAiIiwKICAgICAgICAgICAgICAgIHlvdXR1YmUgPSBpZiAobGlua3NPYmogIT0gbnVsbCkgc3RyT3JFbXB0eShsaW5rc09iaiwgInlvdXR1YmUiKSBlbHNlICIiCiAgICAgICAgICAgICkKICAgICAgICApCiAgICB9CgogICAgcHJpdmF0ZSBmdW4gc3RyT3JFbXB0eShvYmo6IEpTT05PYmplY3QsIG5hbWU6IFN0cmluZyk6IFN0cmluZyB7CiAgICAgICAgdmFsIHYgPSBvYmoub3B0KG5hbWUpID86IHJldHVybiAiIgogICAgICAgIGlmICh2ID09PSBKU09OT2JqZWN0Lk5VTEwpIHJldHVybiAiIgogICAgICAgIHZhbCBzID0gdi50b1N0cmluZygpCiAgICAgICAgcmV0dXJuIGlmIChzLmlzQmxhbmsoKSkgIiIgZWxzZSBzCiAgICB9CgogICAgcHJpdmF0ZSBmdW4gYm9vbChvYmo6IEpTT05PYmplY3QsIG5hbWU6IFN0cmluZywgZGVmYXVsdDogQm9vbGVhbiA9IGZhbHNlKTogQm9vbGVhbiB7CiAgICAgICAgdmFsIHYgPSBvYmoub3B0KG5hbWUpID86IHJldHVybiBkZWZhdWx0CiAgICAgICAgcmV0dXJuIHdoZW4gKHYpIHsKICAgICAgICAgICAgaXMgQm9vbGVhbiAtPiB2CiAgICAgICAgICAgIGlzIE51bWJlciAtPiB2LnRvSW50KCkgIT0gMAogICAgICAgICAgICBpcyBTdHJpbmcgLT4gdiA9PSAiMSIgfHwgdi5lcXVhbHMoInRydWUiLCBpZ25vcmVDYXNlID0gdHJ1ZSkKICAgICAgICAgICAgZWxzZSAtPiBkZWZhdWx0CiAgICAgICAgfQogICAgfQp9Cg==
+package net.eplayhd.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Base URL for the app's own API (device registration, update
+ * checks). This lives on my.eplayhd.net, NOT on eplayhd.net: the
+ * endpoints were deployed there and eplayhd.net must not be touched.
+ * The WebView itself still loads https://eplayhd.net/.
+ */
+object Api {
+    const val BASE_URL = "https://my.eplayhd.net/api/app/"
+
+    /** Read-only home feed (banners, matches, events, previews). */
+    const val FEED_URL = "https://my.eplayhd.net/api/feed/"
+}
+
+/**
+ * Join-Us links the admin sets in App Manager (App info card).
+ * Every link is optional; empty links are omitted by the feed.
+ */
+data class JoinLinks(
+    val telegram: String = "",
+    val whatsapp: String = "",
+    val facebook: String = "",
+    val youtube: String = ""
+) {
+    /** Label + URL pairs for the links that are set, in panel order. */
+    fun entries(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        if (telegram.isNotBlank()) out.add("Telegram" to telegram)
+        if (whatsapp.isNotBlank()) out.add("WhatsApp" to whatsapp)
+        if (facebook.isNotBlank()) out.add("Facebook" to facebook)
+        if (youtube.isNotBlank()) out.add("YouTube" to youtube)
+        return out
+    }
+
+    val isEmpty: Boolean get() = entries().isEmpty()
+}
+
+/**
+ * App info from the feed (chrome.php "app_info", fed by the App
+ * Manager App info card). All values are admin-set display strings:
+ * nothing here is ever hardcoded in the app. Empty means "not set"
+ * — the drawer hides the matching item.
+ */
+data class AppInfo(
+    val contactEmail: String = "",
+    val copyrightText: String = "",
+    val noticeEnabled: Boolean = false,
+    val noticeTitle: String = "",
+    val noticeText: String = "",
+    val joinLinks: JoinLinks = JoinLinks()
+) {
+    /** A notice shows only when the admin enabled it AND wrote text. */
+    val showNotice: Boolean get() = noticeEnabled && noticeText.isNotBlank()
+
+    companion object {
+        val EMPTY = AppInfo()
+    }
+}
+
+/**
+ * Fetches chrome.php's app_info (same guarded fetch path as the
+ * home feed, so VPN/capture blocking behaves identically) and
+ * caches the values in the app's SharedPreferences. On any fetch
+ * failure, or when app_info is missing, the last cached values are
+ * kept; on first run with no cache the defaults are all empty.
+ * Parsing is per-field null-safe: a malformed or partial app_info
+ * degrades to defaults instead of crashing.
+ */
+object AppInfoStore {
+
+    private const val KEY_EMAIL = "appinfo_contact_email"
+    private const val KEY_COPYRIGHT = "appinfo_copyright_text"
+    private const val KEY_NOTICE_ENABLED = "appinfo_notice_enabled"
+    private const val KEY_NOTICE_TITLE = "appinfo_notice_title"
+    private const val KEY_NOTICE_TEXT = "appinfo_notice_text"
+    private const val KEY_JOIN_TELEGRAM = "appinfo_join_telegram"
+    private const val KEY_JOIN_WHATSAPP = "appinfo_join_whatsapp"
+    private const val KEY_JOIN_FACEBOOK = "appinfo_join_facebook"
+    private const val KEY_JOIN_YOUTUBE = "appinfo_join_youtube"
+
+    fun load(context: Context): AppInfo {
+        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        return AppInfo(
+            contactEmail = prefs.getString(KEY_EMAIL, "") ?: "",
+            copyrightText = prefs.getString(KEY_COPYRIGHT, "") ?: "",
+            noticeEnabled = prefs.getBoolean(KEY_NOTICE_ENABLED, false),
+            noticeTitle = prefs.getString(KEY_NOTICE_TITLE, "") ?: "",
+            noticeText = prefs.getString(KEY_NOTICE_TEXT, "") ?: "",
+            joinLinks = JoinLinks(
+                telegram = prefs.getString(KEY_JOIN_TELEGRAM, "") ?: "",
+                whatsapp = prefs.getString(KEY_JOIN_WHATSAPP, "") ?: "",
+                facebook = prefs.getString(KEY_JOIN_FACEBOOK, "") ?: "",
+                youtube = prefs.getString(KEY_JOIN_YOUTUBE, "") ?: ""
+            )
+        )
+    }
+
+    private fun save(context: Context, info: AppInfo) {
+        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_EMAIL, info.contactEmail)
+            .putString(KEY_COPYRIGHT, info.copyrightText)
+            .putBoolean(KEY_NOTICE_ENABLED, info.noticeEnabled)
+            .putString(KEY_NOTICE_TITLE, info.noticeTitle)
+            .putString(KEY_NOTICE_TEXT, info.noticeText)
+            .putString(KEY_JOIN_TELEGRAM, info.joinLinks.telegram)
+            .putString(KEY_JOIN_WHATSAPP, info.joinLinks.whatsapp)
+            .putString(KEY_JOIN_FACEBOOK, info.joinLinks.facebook)
+            .putString(KEY_JOIN_YOUTUBE, info.joinLinks.youtube)
+            .apply()
+    }
+
+    /** Fetches on a background thread; [callback] runs on the main thread. */
+    fun fetch(context: Context, callback: (AppInfo) -> Unit) {
+        Thread {
+            val fetched = runCatching { fetchSync(context) }.getOrNull()
+            if (fetched != null) {
+                save(context, fetched)
+            } else {
+                // Never log the failure detail: it can embed a URL.
+                Log.w("EPlayHD", "app info fetch failed")
+            }
+            val result = fetched ?: load(context)
+            Handler(Looper.getMainLooper()).post { callback(result) }
+        }.start()
+    }
+
+    private fun fetchSync(context: Context): AppInfo {
+        // Capture tools must never see the feed request.
+        CaptureGuard.check(context)
+        val url = URL(Api.FEED_URL + "chrome.php")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("Feed HTTP $code")
+            val text = conn.inputStream.bufferedReader().readText()
+            val json = JSONObject(text)
+            if (!json.optBoolean("success", false)) {
+                throw IllegalStateException(json.optString("error", "Feed unavailable"))
+            }
+            val infoObj = json.optJSONObject("app_info")
+                ?: throw IllegalStateException("app_info missing")
+            return parse(infoObj)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parse(obj: JSONObject): AppInfo {
+        val linksObj = obj.optJSONObject("join_links")
+        return AppInfo(
+            contactEmail = strOrEmpty(obj, "contact_email"),
+            copyrightText = strOrEmpty(obj, "copyright_text"),
+            noticeEnabled = bool(obj, "notice_enabled"),
+            noticeTitle = strOrEmpty(obj, "notice_title"),
+            noticeText = strOrEmpty(obj, "notice_text"),
+            joinLinks = JoinLinks(
+                telegram = if (linksObj != null) strOrEmpty(linksObj, "telegram") else "",
+                whatsapp = if (linksObj != null) strOrEmpty(linksObj, "whatsapp") else "",
+                facebook = if (linksObj != null) strOrEmpty(linksObj, "facebook") else "",
+                youtube = if (linksObj != null) strOrEmpty(linksObj, "youtube") else ""
+            )
+        )
+    }
+
+    private fun strOrEmpty(obj: JSONObject, name: String): String {
+        val v = obj.opt(name) ?: return ""
+        if (v === JSONObject.NULL) return ""
+        val s = v.toString()
+        return if (s.isBlank()) "" else s
+    }
+
+    private fun bool(obj: JSONObject, name: String, default: Boolean = false): Boolean {
+        val v = obj.opt(name) ?: return default
+        return when (v) {
+            is Boolean -> v
+            is Number -> v.toInt() != 0
+            is String -> v == "1" || v.equals("true", ignoreCase = true)
+            else -> default
+        }
+    }
+}
