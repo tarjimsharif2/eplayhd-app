@@ -6,9 +6,10 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.GravityCompat
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import net.eplayhd.app.databinding.ActivityMainBinding
 
@@ -64,6 +66,16 @@ class MainActivity : AppCompatActivity() {
     private var homeQuery = ""
     private var homeFetchSeq = 0
     private var suppressBottomNavCallback = false
+
+    // ---- Native Channels / Tournaments / TV Mode lists (Stitch) ----
+    private var listsAdapter: ListsAdapter? = null
+    private var listVisible = false
+    private var currentScreen = "home"
+    private var currentListKind = ListsAdapter.KIND_CHANNELS
+    private var listsChannelsLoaded = false
+    private var listsTournamentsLoaded = false
+    private var listChannelsSeq = 0
+    private var listTournamentsSeq = 0
     private val homeTickHandler = Handler(Looper.getMainLooper())
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
@@ -85,7 +97,10 @@ class MainActivity : AppCompatActivity() {
     private fun showNativeHome() {
         if (binding.maintenanceView.visibility == View.VISIBLE) return
         homeVisible = true
+        listVisible = false
+        currentScreen = "home"
         binding.homeContainer.visibility = View.VISIBLE
+        binding.listContainer.visibility = View.GONE
         binding.swipeRefresh.visibility = View.GONE
         binding.errorView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
@@ -102,9 +117,150 @@ class MainActivity : AppCompatActivity() {
     /** Show the WebView (a match/channel/tournament page). */
     private fun showWebView() {
         homeVisible = false
+        listVisible = false
+        currentScreen = "web"
         binding.homeContainer.visibility = View.GONE
+        binding.listContainer.visibility = View.GONE
         binding.swipeRefresh.visibility = View.VISIBLE
         homeAdapter?.setHomeVisible(false)
+    }
+
+    /** Show a native list screen: Channels, Tournaments, or TV Mode
+        (a large-tile grid over the same channels feed). The bottom
+        nav stays on Home/Channels/Tournaments exactly as in the
+        Stitch demo — TV Mode is reached from the drawer only, so it
+        does not change the bottom-nav selection. */
+    private fun showNativeList(kind: String) {
+        if (binding.maintenanceView.visibility == View.VISIBLE) return
+        homeVisible = false
+        listVisible = true
+        currentScreen = kind
+        currentListKind = kind
+        binding.homeContainer.visibility = View.GONE
+        binding.swipeRefresh.visibility = View.GONE
+        binding.errorView.visibility = View.GONE
+        binding.progressBar.visibility = View.GONE
+        binding.webLoadingView.visibility = View.GONE
+        binding.listContainer.visibility = View.VISIBLE
+        homeAdapter?.setHomeVisible(false)
+        val isTv = kind == ListsAdapter.KIND_TV
+        binding.listTitle.text = when (kind) {
+            ListsAdapter.KIND_TOURNAMENTS -> "Live Tournaments"
+            ListsAdapter.KIND_TV -> "TV Mode"
+            else -> "Sports Channels"
+        }
+        if (kind == ListsAdapter.KIND_TOURNAMENTS) {
+            binding.listSubtitle.visibility = View.GONE
+        } else {
+            binding.listSubtitle.visibility = View.VISIBLE
+            binding.listSubtitle.text = "Live 1080p HD sports networks"
+        }
+        if (!isTv) {
+            val itemId = if (kind == ListsAdapter.KIND_TOURNAMENTS) {
+                R.id.nav_tournaments
+            } else {
+                R.id.nav_channels
+            }
+            if (binding.bottomNav.selectedItemId != itemId) {
+                suppressBottomNavCallback = true
+                binding.bottomNav.selectedItemId = itemId
+                suppressBottomNavCallback = false
+            }
+        }
+        applyListLayoutManager(isTv)
+        listsAdapter?.setKind(kind, isTv)
+        listsAdapter?.setQuery(binding.homeSearchInput.text.toString().trim())
+        when (kind) {
+            ListsAdapter.KIND_TOURNAMENTS -> {
+                if (!listsTournamentsLoaded) loadListTournaments()
+            }
+            else -> {
+                if (!listsChannelsLoaded) loadListChannels()
+            }
+        }
+        hideSplash()
+    }
+
+    private fun applyListLayoutManager(grid: Boolean) {
+        val density = resources.displayMetrics.density
+        if (grid) {
+            val span = if (resources.configuration.orientation ==
+                Configuration.ORIENTATION_LANDSCAPE
+            ) 4 else 2
+            binding.listRecyclerView.layoutManager = GridLayoutManager(this, span)
+            binding.listRecyclerView.setPaddingRelative(
+                (10 * density).toInt(), 0, (10 * density).toInt(), (16 * density).toInt()
+            )
+        } else {
+            binding.listRecyclerView.layoutManager = LinearLayoutManager(this)
+            binding.listRecyclerView.setPaddingRelative(0, 0, 0, (16 * density).toInt())
+        }
+    }
+
+    private fun loadListChannels() {
+        val seq = ++listChannelsSeq
+        if (!listsChannelsLoaded) {
+            binding.listProgressBar.visibility = View.VISIBLE
+            binding.listErrorView.visibility = View.GONE
+        }
+        ListFeed.fetchChannels(this) { result ->
+            if (seq != listChannelsSeq) return@fetchChannels
+            binding.listSwipeRefresh.isRefreshing = false
+            binding.listProgressBar.visibility = View.GONE
+            result.onSuccess { channels ->
+                listsChannelsLoaded = true
+                binding.listErrorView.visibility = View.GONE
+                listsAdapter?.setChannels(channels)
+                hideSplash()
+            }.onFailure {
+                hideSplash()
+                if (!listsChannelsLoaded) {
+                    binding.listErrorView.visibility = View.VISIBLE
+                } else {
+                    Toast.makeText(
+                        this, "Couldn't refresh — showing the last loaded channels.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun loadListTournaments() {
+        val seq = ++listTournamentsSeq
+        if (!listsTournamentsLoaded) {
+            binding.listProgressBar.visibility = View.VISIBLE
+            binding.listErrorView.visibility = View.GONE
+        }
+        ListFeed.fetchTournaments(this) { result ->
+            if (seq != listTournamentsSeq) return@fetchTournaments
+            binding.listSwipeRefresh.isRefreshing = false
+            binding.listProgressBar.visibility = View.GONE
+            result.onSuccess { tournaments ->
+                listsTournamentsLoaded = true
+                binding.listErrorView.visibility = View.GONE
+                listsAdapter?.setTournaments(tournaments)
+                hideSplash()
+            }.onFailure {
+                hideSplash()
+                if (!listsTournamentsLoaded) {
+                    binding.listErrorView.visibility = View.VISIBLE
+                } else {
+                    Toast.makeText(
+                        this, "Couldn't refresh — showing the last loaded tournaments.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun reloadCurrentList() {
+        if (currentListKind == ListsAdapter.KIND_TOURNAMENTS) {
+            loadListTournaments()
+        } else {
+            loadListChannels()
+        }
     }
 
     /** Open an eplayhd.net URL from a home card inside the WebView. */
@@ -127,9 +283,11 @@ class MainActivity : AppCompatActivity() {
         binding.maintenanceText.text = if (description != null) "$title\n\n$description" else title
         binding.maintenanceView.visibility = View.VISIBLE
         binding.homeContainer.visibility = View.GONE
+        binding.listContainer.visibility = View.GONE
         binding.webLoadingView.visibility = View.GONE
         binding.swipeRefresh.visibility = View.GONE
         homeVisible = false
+        listVisible = false
         homeAdapter?.setHomeVisible(false)
         hideSplash()
     }
@@ -196,7 +354,8 @@ class MainActivity : AppCompatActivity() {
                 streamPlayerLauncher.launch(
                     StreamPlayerActivity.newIntent(this, kind, slug, title, webUrl)
                 )
-            }
+            },
+            onShowList = { kind -> showNativeList(kind) }
         )
         homeAdapter = adapter
         val grid = GridLayoutManager(this, HomeAdapter.SPAN_COUNT)
@@ -206,18 +365,35 @@ class MainActivity : AppCompatActivity() {
         binding.homeRecyclerView.layoutManager = grid
         binding.homeRecyclerView.adapter = adapter
 
-        // Search box: rounded background (built in code — no new drawable
-        // resources), debounced refetch with ?q=, immediate on Search key.
-        val searchBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 12f * resources.displayMetrics.density
-            setColor(Color.parseColor("#1C2530"))
-        }
-        binding.homeSearchInput.background = searchBg
+        // Bottom nav: selected item orange icon + orange label,
+        // unselected items muted — one flat orange tint made every
+        // tab look active.
+        val navStates = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf(-android.R.attr.state_checked)
+        )
+        val navIconColors = intArrayOf(
+            ContextCompat.getColor(this, R.color.primary),
+            ContextCompat.getColor(this, R.color.text_muted)
+        )
+        val navTextColors = intArrayOf(
+            ContextCompat.getColor(this, R.color.primary),
+            ContextCompat.getColor(this, R.color.text_muted)
+        )
+        binding.bottomNav.itemIconTintList = ColorStateList(navStates, navIconColors)
+        binding.bottomNav.itemTextColor = ColorStateList(navStates, navTextColors)
         binding.homeSearchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                // Lists filter locally and immediately; the home feed
+                // refetches with ?q=, debounced. Over a WebView page
+                // typing alone does nothing until Search is pressed.
+                if (listVisible) {
+                    listsAdapter?.setQuery(s.toString().trim())
+                    return
+                }
+                if (!homeVisible) return
                 searchRunnable?.let { searchHandler.removeCallbacks(it) }
                 val runnable = Runnable {
                     val q = binding.homeSearchInput.text.toString().trim()
@@ -230,9 +406,17 @@ class MainActivity : AppCompatActivity() {
         binding.homeSearchInput.setOnEditorActionListener { view, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 searchRunnable?.let { searchHandler.removeCallbacks(it) }
-                loadHomeFeed(view.text.toString().trim())
+                val q = view.text.toString().trim()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.hideSoftInputFromWindow(view.windowToken, 0)
+                when {
+                    listVisible -> listsAdapter?.setQuery(q)
+                    homeVisible -> loadHomeFeed(q)
+                    else -> {
+                        showNativeHome()
+                        loadHomeFeed(q)
+                    }
+                }
                 true
             } else {
                 false
@@ -244,6 +428,25 @@ class MainActivity : AppCompatActivity() {
         )
         binding.homeSwipeRefresh.setOnRefreshListener { loadHomeFeed(homeQuery) }
         binding.homeRetryButton.setOnClickListener { loadHomeFeed(homeQuery) }
+    }
+
+    private fun setupLists() {
+        val adapter = ListsAdapter(
+            onPlayChannel = { ch ->
+                val slug = ch.slug?.ifBlank { ch.id } ?: ch.id
+                streamPlayerLauncher.launch(
+                    StreamPlayerActivity.newIntent(this, "channel", slug, ch.name, ch.webUrl)
+                )
+            },
+            onOpenTournament = { url -> openHomeUrl(url) }
+        )
+        listsAdapter = adapter
+        binding.listRecyclerView.adapter = adapter
+        binding.listSwipeRefresh.setColorSchemeColors(
+            ContextCompat.getColor(this, R.color.primary)
+        )
+        binding.listSwipeRefresh.setOnRefreshListener { reloadCurrentList() }
+        binding.listRetryButton.setOnClickListener { reloadCurrentList() }
     }
 
     private fun floatingEnabled(): Boolean =
@@ -266,8 +469,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateBellBadge() {
         val unread = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("push_unread", 0)
-        binding.bellBadge.visibility = if (unread > 0) View.VISIBLE else View.GONE
-        binding.bellBadge.text = if (unread > 99) "99+" else unread.toString()
+        binding.bellDot.visibility = if (unread > 0) View.VISIBLE else View.GONE
     }
 
     private fun hideSplash() {
@@ -409,18 +611,19 @@ class MainActivity : AppCompatActivity() {
         updateBellBadge()
 
         // Native bottom navigation: Home (native feed) / Channels /
-        // Tournaments (WebView, as before).
+        // Tournaments (native lists, as in the Stitch demo).
         binding.bottomNav.setOnItemSelectedListener { item ->
             if (suppressBottomNavCallback) {
                 true
             } else when (item.itemId) {
                 R.id.nav_home -> { showNativeHome(); true }
-                R.id.nav_channels -> { showWebView(); webView.loadUrl(CHANNELS_URL); true }
-                R.id.nav_tournaments -> { showWebView(); webView.loadUrl(TOURNAMENTS_URL); true }
+                R.id.nav_channels -> { showNativeList(ListsAdapter.KIND_CHANNELS); true }
+                R.id.nav_tournaments -> { showNativeList(ListsAdapter.KIND_TOURNAMENTS); true }
                 else -> false
             }
         }
         setupNativeHome()
+        setupLists()
 
         // Native drawer menu, Sportzfy-style.
         binding.navView.menu.findItem(R.id.drawer_floating).isChecked = floatingEnabled()
@@ -429,6 +632,10 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.drawer_network_stream -> {
                     startActivity(Intent(this, NetworkStreamActivity::class.java))
+                    true
+                }
+                R.id.drawer_tv_mode -> {
+                    showNativeList(ListsAdapter.KIND_TV)
                     true
                 }
                 R.id.drawer_share -> {
@@ -446,7 +653,9 @@ class MainActivity : AppCompatActivity() {
                         binding.maintenanceView.visibility = View.VISIBLE
                         binding.swipeRefresh.visibility = View.GONE
                         binding.homeContainer.visibility = View.GONE
+                        binding.listContainer.visibility = View.GONE
                         homeVisible = false
+                        listVisible = false
                         homeAdapter?.setHomeVisible(false)
                     }
                     true
@@ -508,10 +717,16 @@ class MainActivity : AppCompatActivity() {
                 showWebView()
                 webView.loadUrl(startUrl)
             }
-        } else if (savedInstanceState.getBoolean("home_visible", false)) {
-            showNativeHome()
         } else {
-            showWebView()
+            when (savedInstanceState.getString("screen", "web")) {
+                "home" -> showNativeHome()
+                ListsAdapter.KIND_CHANNELS,
+                ListsAdapter.KIND_TOURNAMENTS,
+                ListsAdapter.KIND_TV -> showNativeList(
+                    savedInstanceState.getString("screen", ListsAdapter.KIND_CHANNELS)!!
+                )
+                else -> showWebView()
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -521,6 +736,7 @@ class MainActivity : AppCompatActivity() {
                         binding.drawerLayout.closeDrawer(GravityCompat.START)
                     customView != null -> webView.webChromeClient?.onHideCustomView()
                     binding.maintenanceView.visibility == View.VISIBLE -> finish()
+                    listVisible -> showNativeHome()
                     homeVisible -> finish()
                     webView.canGoBack() -> webView.goBack()
                     // A page opened from the native home with no WebView
@@ -538,7 +754,9 @@ class MainActivity : AppCompatActivity() {
             binding.maintenanceView.visibility = View.VISIBLE
             binding.swipeRefresh.visibility = View.GONE
             binding.homeContainer.visibility = View.GONE
+            binding.listContainer.visibility = View.GONE
             homeVisible = false
+            listVisible = false
             homeAdapter?.setHomeVisible(false)
         }
         homeTickHandler.postDelayed(homeTickRunnable, 1000)
@@ -601,7 +819,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean("home_visible", homeVisible)
+        outState.putString("screen", currentScreen)
         outState.putString("home_query", homeQuery)
         binding.webView.saveState(outState)
     }
