@@ -11,69 +11,142 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Native top bar: menu (top-left) and notification bell (top-right).
-             The website's own header and bottom bar are hidden inside the
-             app, so only this bar and the native bottom nav show. -->
+        <!-- Shared Stitch header: round menu button, red live_tv tile +
+             ePlay + orange HD chip, round bell with orange dot, then the
+             pill search bar. The same header serves Home, Channels,
+             Tournaments and TV Mode; the search filters the visible
+             screen (feed refetch on Home, local filter on lists). -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:background="@color/background"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingEnd="8dp"
-            android:paddingStart="4dp">
+            android:layout_height="wrap_content"
+            android:background="@color/surface_container_lowest"
+            android:orientation="vertical">
 
-            <ImageButton
-                android:id="@+id/menuButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Menu"
-                android:src="@drawable/ic_nav_menu"
-                android:tint="@color/white" />
-
-            <ImageView
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:contentDescription="ePlayHD logo"
-                android:src="@drawable/ic_tv_logo" />
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="ePlayHD"
-                android:textColor="@color/text_primary"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <FrameLayout
-                android:layout_width="48dp"
-                android:layout_height="48dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
 
                 <ImageButton
-                    android:id="@+id/bellButton"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="Notifications"
-                    android:src="@drawable/ic_bell"
-                    android:tint="@color/white" />
+                    android:id="@+id/menuButton"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_circle_outline"
+                    android:contentDescription="Menu"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_nav_menu" />
+
+                <FrameLayout
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/bg_logo_tile">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="ePlayHD"
+                        android:src="@drawable/ic_live_tv" />
+                </FrameLayout>
 
                 <TextView
-                    android:id="@+id/bellBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="top|end"
-                    android:background="@drawable/badge_bg"
+                    android:layout_marginStart="8dp"
+                    android:letterSpacing="-0.01"
+                    android:text="ePlay"
+                    android:textColor="@color/text_primary"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_hd_chip"
                     android:paddingStart="5dp"
+                    android:paddingTop="2dp"
                     android:paddingEnd="5dp"
-                    android:textColor="@color/white"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </FrameLayout>
+                    android:paddingBottom="2dp"
+                    android:text="HD"
+                    android:textColor="@color/on_primary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+
+                <FrameLayout
+                    android:layout_width="40dp"
+                    android:layout_height="40dp">
+
+                    <ImageButton
+                        android:id="@+id/bellButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_circle_outline"
+                        android:contentDescription="Notifications"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_bell"
+                        android:tint="@color/white" />
+
+                    <View
+                        android:id="@+id/bellDot"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_dot_primary"
+                        android:visibility="gone" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="16dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/bg_search_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="Search"
+                    android:src="@drawable/ic_search" />
+
+                <EditText
+                    android:id="@+id/homeSearchInput"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:hint="Search matches, teams, tournaments…"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:paddingStart="10dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/outline_variant" />
         </LinearLayout>
 
         <FrameLayout
@@ -93,10 +166,10 @@
                     android:layout_height="match_parent" />
             </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-            <!-- Native home (Phase 1): search + feed list. Sibling overlay
-                 over the WebView area; initially GONE. The WebView keeps
-                 working exactly as before for match/channel/tournament
-                 pages opened from a home card. -->
+            <!-- Native home: feed list. Sibling overlay over the WebView
+                 area; initially GONE. The WebView keeps working exactly
+                 as before for match/channel/tournament pages opened
+                 from a home card. -->
             <FrameLayout
                 android:id="@+id/homeContainer"
                 android:layout_width="match_parent"
@@ -104,49 +177,18 @@
                 android:background="@color/background"
                 android:visibility="gone">
 
-                <LinearLayout
+                <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+                    android:id="@+id/homeSwipeRefresh"
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:orientation="vertical">
+                    android:layout_height="match_parent">
 
-                    <LinearLayout
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/homeRecyclerView"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingStart="12dp"
-                        android:paddingTop="10dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="6dp">
-
-                        <EditText
-                            android:id="@+id/homeSearchInput"
-                            android:layout_width="match_parent"
-                            android:layout_height="48dp"
-                            android:background="@android:color/transparent"
-                            android:hint="Search matches, teams, tournaments…"
-                            android:imeOptions="actionSearch"
-                            android:inputType="text"
-                            android:maxLines="1"
-                            android:paddingStart="16dp"
-                            android:paddingEnd="16dp"
-                            android:textColor="@color/text_primary"
-                            android:textColorHint="@color/text_secondary"
-                            android:textSize="15sp" />
-                    </LinearLayout>
-
-                    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-                        android:id="@+id/homeSwipeRefresh"
-                        android:layout_width="match_parent"
-                        android:layout_height="0dp"
-                        android:layout_weight="1">
-
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/homeRecyclerView"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:clipToPadding="false"
-                            android:paddingBottom="16dp" />
-                    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
-                </LinearLayout>
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:paddingBottom="16dp" />
+                </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
                 <ProgressBar
                     android:id="@+id/homeProgressBar"
@@ -171,7 +213,7 @@
                         android:layout_height="wrap_content"
                         android:text="Couldn't load the home feed"
                         android:textColor="@color/text_primary"
-                        android:textSize="18sp" />
+                        android:textSize="16sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -182,6 +224,99 @@
 
                     <Button
                         android:id="@+id/homeRetryButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="20dp"
+                        android:text="Retry" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Native Channels / Tournaments / TV Mode lists: same feed
+                 endpoints, no WebView. Initially GONE. -->
+            <FrameLayout
+                android:id="@+id/listContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/background"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/listTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="16dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="16dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/listSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="16dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="8dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+                        android:id="@+id/listSwipeRefresh"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1">
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/listRecyclerView"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:clipToPadding="false"
+                            android:paddingBottom="16dp" />
+                    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+                </LinearLayout>
+
+                <ProgressBar
+                    android:id="@+id/listProgressBar"
+                    style="?android:attr/progressBarStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:indeterminateTint="@color/primary"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/listErrorView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="32dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Couldn't load this list"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Check your connection and try again."
+                        android:textColor="@color/text_secondary" />
+
+                    <Button
+                        android:id="@+id/listRetryButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="20dp"
@@ -225,7 +360,7 @@
                     android:layout_marginTop="16dp"
                     android:text="Loading…"
                     android:textColor="@color/text_secondary"
-                    android:textSize="15sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -242,7 +377,7 @@
                     android:layout_height="wrap_content"
                     android:text="No internet connection"
                     android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
+                    android:textSize="16sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -274,7 +409,7 @@
                     android:layout_height="wrap_content"
                     android:text="ePlayHD"
                     android:textColor="@color/primary"
-                    android:textSize="24sp"
+                    android:textSize="22sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -309,7 +444,7 @@
                     android:layout_marginTop="16dp"
                     android:text="ePlayHD"
                     android:textColor="@color/text_primary"
-                    android:textSize="28sp"
+                    android:textSize="26sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -318,7 +453,7 @@
                     android:layout_marginTop="6dp"
                     android:text="Live sports, instant access"
                     android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
+                    android:textSize="12sp" />
 
                 <ProgressBar
                     android:layout_width="180dp"
@@ -334,15 +469,21 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="48dp"
                     android:textColor="@color/text_secondary"
-                    android:textSize="13sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
         </FrameLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/outline_variant" />
 
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNav"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:background="@color/background"
+            android:layout_height="58dp"
+            android:background="@color/surface_container_lowest"
+            android:elevation="8dp"
             app:itemIconTint="@color/primary"
             app:itemTextColor="@color/text_secondary"
             app:labelVisibilityMode="labeled"
@@ -354,8 +495,9 @@
         android:layout_width="280dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:background="@color/background"
+        android:background="@color/surface_container_lowest"
         app:headerLayout="@layout/nav_header"
+        app:itemIconTint="@color/text_secondary"
         app:itemTextColor="@color/text_primary"
         app:menu="@menu/drawer_menu" />
 </androidx.drawerlayout.widget.DrawerLayout>
