@@ -8,6 +8,18 @@
             android:id="@+id/drawer_tv_mode"
             android:title="TV Mode" />
         <item
+            android:id="@+id/drawer_notice"
+            android:title="Notice" />
+        <item
+            android:id="@+id/drawer_join_us"
+            android:title="Join Us" />
+        <item
+            android:id="@+id/drawer_copyright"
+            android:title="Copyright" />
+        <item
+            android:id="@+id/drawer_email"
+            android:title="Email" />
+        <item
             android:id="@+id/drawer_share"
             android:title="Share Our App" />
         <item
