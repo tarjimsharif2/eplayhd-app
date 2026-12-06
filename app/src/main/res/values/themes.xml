@@ -4,8 +4,8 @@
         <item name="colorPrimaryDark">@color/background</item>
         <item name="colorAccent">@color/primary</item>
         <item name="android:windowBackground">@color/background</item>
-        <item name="android:statusBarColor">@color/background</item>
-        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:statusBarColor">@color/surface_container_lowest</item>
+        <item name="android:navigationBarColor">@color/surface_container_lowest</item>
     </style>
 
     <!-- Launch splash: dark background with the TV logo, shown by the
