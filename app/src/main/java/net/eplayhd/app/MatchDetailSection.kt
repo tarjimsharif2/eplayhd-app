@@ -1,0 +1,2051 @@
+package net.eplayhd.app
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.Html
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.util.AttributeSet
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import java.util.Locale
+
+/**
+ * Match info section shown BELOW the video in StreamPlayerActivity
+ * (portrait), in website order: header card, server selector,
+ * sponsor notices, football tabs (pitch / goals / substitutions),
+ * cricket scorecard + API live score + Playing XI, points-table
+ * button. Every section mirrors pages/match.php + the shared
+ * renderers in index.php, fed by the read-only feed on
+ * my.eplayhd.net (match.php / poll.php / match-servers.php). All
+ * fetches go through the same CaptureGuard guarded path as the
+ * home feed: when capture tools are active the section shows the
+ * plain block message and never falls back silently.
+ *
+ * Playback lives in the host (StreamPlayerActivity, direct-only,
+ * as before): server chips switch servers through the host
+ * callback, the default-iframe chip and the points-table button
+ * ask the host to open a URL in the WebView, and the host's own
+ * fallback result (no native playback possible) is untouched.
+ */
+class MatchDetailSection(
+    private val activity: AppCompatActivity,
+    private val root: View,
+    private val callbacks: Callbacks
+) {
+
+    /** Host callbacks (StreamPlayerActivity): server switching,
+     * WebView jumps (points table / default iframe), close. */
+    interface Callbacks {
+        fun onServerSelected(serverId: String)
+        fun onOpenInWebView(url: String)
+        fun onClose()
+    }
+
+    private var slug: String = ""
+    private var webUrl: String = ""
+
+    private var detailData: MatchDetailData? = null
+    private var match: FeedMatch? = null
+    private var detailGoalsA: List<DetailGoal> = emptyList()
+    private var detailGoalsB: List<DetailGoal> = emptyList()
+    private var substitutions: List<DetailSubstitution> = emptyList()
+    private var playingXi: List<PlayingXiPlayer> = emptyList()
+    private var apiScore: ApiScore? = null
+    private var apiScoreEnabled: Boolean = false
+    private var hasPointsTable: Boolean = false
+
+    private var servers: List<FeedServerInfo> = emptyList()
+    private var activeServerId: String = ""
+    private var selectedServerId: String = ""
+    private var defaultIframe: DefaultIframe? = null
+    private var serversLoaded: Boolean = false
+
+    private var pollIntervalSeconds: Int = 120
+    private var pollSeq: Int = 0
+    private var previousLineupBadge: Boolean = false
+    private var lineupRefetchDone: Boolean = false
+    private var completedFinalRefreshDone: Boolean = false
+    private var secondsCounter: Int = 0
+    private var currentTab: Int = 0
+    private var loadSeq: Int = 0
+    private var detailDone: Boolean = false
+    private var serversDone: Boolean = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            tickClock()
+            mainHandler.postDelayed(this, 1000)
+        }
+    }
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            runPoll()
+        }
+    }
+
+    // ---- views ----
+    private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var loadingView: View
+    private lateinit var errorView: View
+    private lateinit var errorText: TextView
+    private lateinit var notFoundView: View
+    private lateinit var contentView: View
+
+    /**
+     * Bind views and start loading. Called once by the host (the
+     * player activity) after inflating the detail layout below the
+     * video.
+     */
+    fun start(slug: String, webUrl: String) {
+        this.slug = slug
+        this.webUrl = webUrl
+
+        swipeRefresh = root.findViewById(R.id.detailSwipeRefresh)
+        loadingView = root.findViewById(R.id.detailLoadingView)
+        errorView = root.findViewById(R.id.detailErrorView)
+        errorText = root.findViewById(R.id.detailErrorText)
+        notFoundView = root.findViewById(R.id.detailNotFoundView)
+        contentView = root.findViewById(R.id.detailContent)
+
+        root.findViewById<Button>(R.id.detailRetryButton).setOnClickListener { loadAll() }
+        root.findViewById<Button>(R.id.detailHomeButton).setOnClickListener { callbacks.onClose() }
+
+        // Card backgrounds (Stitch surface + outline), as the home card.
+        val cardBg = roundedBg(
+            COLOR_SURFACE_CONTAINER, dp(16).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
+        )
+        root.findViewById<View>(R.id.detailHeaderCard).background = cardBg
+        root.findViewById<View>(R.id.detailPlayerCard).background = cardBg
+        root.findViewById<View>(R.id.detailApiScoreCard).background = cardBg
+        root.findViewById<View>(R.id.detailFootballCard).background = cardBg
+        root.findViewById<View>(R.id.detailXiCard).background = cardBg
+        root.findViewById<View>(R.id.detailInningsCard).background = cardBg
+
+        swipeRefresh.setColorSchemeColors(ContextCompat.getColor(activity, R.color.primary))
+        swipeRefresh.setOnRefreshListener { loadAll() }
+
+        root.findViewById<Button>(R.id.detailTabLineups).setOnClickListener { selectTab(0) }
+        root.findViewById<Button>(R.id.detailTabGoals).setOnClickListener { selectTab(1) }
+        root.findViewById<Button>(R.id.detailTabSubs).setOnClickListener { selectTab(2) }
+
+        if (slug.isBlank()) {
+            showNotFound()
+        } else {
+            loadAll()
+        }
+    }
+
+    /** Host is visible: tick the clock and poll for live updates. */
+    fun onResume() {
+        mainHandler.post(tickRunnable)
+        schedulePoll()
+    }
+
+    /** Host is hidden: stop the clock tick and polling. */
+    fun onPause() {
+        mainHandler.removeCallbacks(tickRunnable)
+        mainHandler.removeCallbacks(pollRunnable)
+        pollSeq++
+    }
+
+    /** Host is going away: stop all callbacks for good. */
+    fun onDestroy() {
+        mainHandler.removeCallbacks(tickRunnable)
+        mainHandler.removeCallbacks(pollRunnable)
+        pollSeq++
+        loadSeq++
+    }
+
+    // ---- loading ----
+
+    private fun loadAll() {
+        val seq = ++loadSeq
+        detailDone = false
+        serversDone = false
+        lineupRefetchDone = false
+        completedFinalRefreshDone = false
+        if (detailData == null) {
+            loadingView.visibility = View.VISIBLE
+            errorView.visibility = View.GONE
+            notFoundView.visibility = View.GONE
+            contentView.visibility = View.GONE
+        }
+        root.findViewById<TextView>(R.id.detailServersLoadingText).apply {
+            visibility = View.VISIBLE
+            text = "Finding servers…"
+        }
+        root.findViewById<View>(R.id.detailServerScroll).visibility = View.VISIBLE
+        MatchDetailFeed.fetchDetail(activity, slug) { result ->
+            if (seq != loadSeq || activity.isFinishing || activity.isDestroyed) return@fetchDetail
+            detailDone = true
+            maybeStopRefresh()
+            result.onSuccess { data ->
+                onDetailLoaded(data)
+            }.onFailure { ex ->
+                if (detailData == null) {
+                    if (ex is MatchNotFoundException) {
+                        showNotFound()
+                    } else {
+                        showError(ex)
+                    }
+                } else {
+                    Toast.makeText(
+                        activity, "Couldn't refresh — showing the last loaded match.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+        MatchDetailFeed.fetchServers(activity, slug) { result ->
+            if (seq != loadSeq || activity.isFinishing || activity.isDestroyed) return@fetchServers
+            serversDone = true
+            maybeStopRefresh()
+            result.onSuccess { data ->
+                servers = data.servers
+                activeServerId = data.activeServerId
+                defaultIframe = data.defaultIframe
+                serversLoaded = true
+                if (selectedServerId.isBlank()) {
+                    selectedServerId = activeServerId.ifBlank { servers.firstOrNull()?.id.orEmpty() }
+                }
+                renderServers()
+            }.onFailure { ex ->
+                root.findViewById<TextView>(R.id.detailServersLoadingText).apply {
+                    visibility = View.VISIBLE
+                    text = if (ex is CaptureBlockedException) {
+                        CaptureGuard.BLOCK_MESSAGE
+                    } else {
+                        "Could not load servers. Pull to refresh and try again."
+                    }
+                }
+                root.findViewById<View>(R.id.detailServerScroll).visibility = View.GONE
+                root.findViewById<TextView>(R.id.detailNoServersText).visibility = View.GONE
+            }
+        }
+    }
+
+    private fun maybeStopRefresh() {
+        if (detailDone && serversDone) swipeRefresh.isRefreshing = false
+    }
+
+    private fun onDetailLoaded(data: MatchDetailData) {
+        detailData = data
+        val m = data.match
+        if (m == null) {
+            showNotFound()
+            return
+        }
+        if (data.settings.maintenanceMode) {
+            loadingView.visibility = View.GONE
+            contentView.visibility = View.GONE
+            notFoundView.visibility = View.GONE
+            errorView.visibility = View.VISIBLE
+            errorText.text = "ePlayHD is under maintenance."
+            return
+        }
+        match = m
+        previousLineupBadge = m.lineupAnnouncedBadge
+        detailGoalsA = data.goalsA
+        detailGoalsB = data.goalsB
+        substitutions = data.substitutions
+        playingXi = data.playingXi
+        apiScore = data.apiScore
+        apiScoreEnabled = data.apiScoreEnabled
+        hasPointsTable = data.hasPointsTable
+        pollIntervalSeconds = data.settings.pollIntervalSeconds
+        secondsCounter = 0
+        loadingView.visibility = View.GONE
+        errorView.visibility = View.GONE
+        notFoundView.visibility = View.GONE
+        contentView.visibility = View.VISIBLE
+        renderAll()
+        schedulePoll()
+    }
+
+    private fun showNotFound() {
+        loadingView.visibility = View.GONE
+        errorView.visibility = View.GONE
+        contentView.visibility = View.GONE
+        swipeRefresh.isRefreshing = false
+        notFoundView.visibility = View.VISIBLE
+    }
+
+    private fun showError(ex: Throwable) {
+        loadingView.visibility = View.GONE
+        contentView.visibility = View.GONE
+        notFoundView.visibility = View.GONE
+        swipeRefresh.isRefreshing = false
+        errorView.visibility = View.VISIBLE
+        errorText.text = if (ex is CaptureBlockedException) {
+            CaptureGuard.BLOCK_MESSAGE
+        } else {
+            "Could not load this match. Check your connection and try again."
+        }
+    }
+
+    // ---- polling ----
+
+    private fun schedulePoll() {
+        mainHandler.removeCallbacks(pollRunnable)
+        val m = match ?: return
+        if (detailData == null) return
+        if (m.effectiveStatus == "completed") return
+        val intervalMs = run {
+            val s = pollIntervalSeconds
+            if (s <= 0) 30_000L else s * 1000L
+        }
+        mainHandler.postDelayed(pollRunnable, intervalMs)
+    }
+
+    private fun runPoll() {
+        val m = match ?: return
+        if (m.effectiveStatus == "completed") return
+        val seq = ++pollSeq
+        val id = m.id
+        MatchDetailFeed.fetchPoll(activity, id) { result ->
+            if (seq != pollSeq || activity.isFinishing || activity.isDestroyed) {
+                schedulePoll()
+                return@fetchPoll
+            }
+            result.onSuccess { poll -> applyPoll(poll) }.onFailure {
+                // A failed poll never clears the page; retry next round.
+            }
+            schedulePoll()
+        }
+    }
+
+    private fun applyPoll(poll: PollData) {
+        val m = match ?: return
+        val wasCompleted = m.effectiveStatus == "completed"
+        val wasBadge = previousLineupBadge
+        val updated = m.copy(
+            effectiveStatus = poll.effectiveStatus,
+            scoreA = poll.scoreA,
+            scoreB = poll.scoreB,
+            scoreAParts = poll.scoreAParts,
+            scoreBParts = poll.scoreBParts,
+            matchMinute = poll.matchMinute,
+            isHalfTime = poll.isHalfTime,
+            isStumps = poll.isStumps,
+            resultText = poll.resultText,
+            resultMargin = poll.resultMargin,
+            tossWinnerName = poll.tossWinnerName,
+            tossDecision = poll.tossDecision,
+            goalsA = poll.goalsA,
+            goalsB = poll.goalsB,
+            lineupAnnouncedBadge = poll.lineupAnnouncedBadge,
+            innings = poll.innings
+        )
+        match = updated
+        detailGoalsA = poll.detailGoalsA
+        detailGoalsB = poll.detailGoalsB
+        previousLineupBadge = poll.lineupAnnouncedBadge
+        secondsCounter = 0
+        renderHeader()
+        renderGoalsTab()
+        renderInnings()
+        if (!wasBadge && poll.lineupAnnouncedBadge && !lineupRefetchDone) {
+            // Lineups arrived: one full refetch for the XI rows.
+            lineupRefetchDone = true
+            refreshDetailOnly()
+        }
+        if (!wasCompleted && poll.effectiveStatus == "completed" && !completedFinalRefreshDone) {
+            // One final refresh, then polling stops (schedulePoll
+            // returns early for completed matches).
+            completedFinalRefreshDone = true
+            refreshDetailOnly()
+        }
+    }
+
+    /** Full match.php refetch without touching the server list. */
+    private fun refreshDetailOnly() {
+        val seq = ++loadSeq
+        detailDone = false
+        MatchDetailFeed.fetchDetail(activity, slug) { result ->
+            if (seq != loadSeq || activity.isFinishing || activity.isDestroyed) return@fetchDetail
+            detailDone = true
+            maybeStopRefresh()
+            result.onSuccess { data ->
+                // Keep the poll-updated match row: the refetch only
+                // refreshes the detail-only extras (XI, subs, notices).
+                val current = match
+                detailGoalsA = data.goalsA
+                detailGoalsB = data.goalsB
+                substitutions = data.substitutions
+                playingXi = data.playingXi
+                apiScore = data.apiScore
+                apiScoreEnabled = data.apiScoreEnabled
+                hasPointsTable = data.hasPointsTable
+                detailData = data.copy(match = current ?: data.match)
+                renderAll()
+            }.onFailure {
+                // Extras stay as they were; the header is already fresh.
+            }
+        }
+    }
+
+    // ---- 1s clock tick (countdown boxes + football minute) ----
+
+    private fun tickClock() {
+        val m = match ?: return
+        secondsCounter = (secondsCounter + 1) % 60
+        val countdownBoxes = root.findViewById<View>(R.id.detailCountdownBoxes)
+        if (countdownBoxes.visibility == View.VISIBLE && m.startTs != null) {
+            val diff = (m.startTs - System.currentTimeMillis() / 1000).coerceAtLeast(0)
+            root.findViewById<TextView>(R.id.detailCdH).text =
+                "%02d".format(Locale.US, diff / 3600)
+            root.findViewById<TextView>(R.id.detailCdM).text =
+                "%02d".format(Locale.US, (diff % 3600) / 60)
+            root.findViewById<TextView>(R.id.detailCdS).text =
+                "%02d".format(Locale.US, diff % 60)
+        }
+        val centerPill = root.findViewById<TextView>(R.id.detailCenterPill)
+        if (centerPill.visibility == View.VISIBLE &&
+            m.isFootball && m.effectiveStatus == "live" &&
+            !m.isHalfTime && m.matchMinute != null
+        ) {
+            centerPill.text = "${m.matchMinute}′:${"%02d".format(Locale.US, secondsCounter)}"
+        }
+    }
+
+    // ---- rendering ----
+
+    private fun renderAll() {
+        renderHeader()
+        renderNotices(
+            root.findViewById(R.id.detailNoticesBeforeStream),
+            detailData?.noticesBeforeStream.orEmpty()
+        )
+        renderServers()
+        renderNotices(
+            root.findViewById(R.id.detailNoticesBeforeServers),
+            detailData?.noticesBeforeServers.orEmpty()
+        )
+        renderApiScore()
+        renderNotices(
+            root.findViewById(R.id.detailNoticesBeforeScoreboard),
+            detailData?.noticesBeforeScoreboard.orEmpty()
+        )
+        renderFootballSection()
+        renderPointsButton()
+        renderXiSection()
+        renderInnings()
+    }
+
+    private fun renderHeader() {
+        val m = match ?: return
+        val data = detailData
+        val ctx = activity
+        val primary = ContextCompat.getColor(ctx, R.color.primary)
+        val onSurface = ContextCompat.getColor(ctx, R.color.text_primary)
+
+        val tourn = m.tournament
+        root.findViewById<TextView>(R.id.detailTournamentName).text =
+            if (tourn != null && tourn.name.isNotBlank()) tourn.name else m.sportNameResolved
+        val logoVisible = tourn != null && !tourn.logoUrl.isNullOrBlank()
+        root.findViewById<View>(R.id.detailTournLogoWrap).visibility =
+            if (logoVisible) View.VISIBLE else View.GONE
+        root.findViewById<View>(R.id.detailHeaderColumn).setPadding(
+            0, 0, if (logoVisible) dp(56) else 0, 0
+        )
+        if (logoVisible) {
+            root.findViewById<View>(R.id.detailTournLogoWrap).background = roundedBg(
+                logoTileBg(tourn!!.logoBackgroundColor, Color.parseColor("#1E293B")),
+                dp(12).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
+            )
+            ImageLoader.load(
+                tourn.logoUrl,
+                root.findViewById(R.id.detailTournLogo),
+                root.findViewById(R.id.detailTournInitials),
+                tourn.initials, 128
+            )
+        }
+        val seasonParts = mutableListOf<String>()
+        if (tourn != null && !tourn.season.isNullOrBlank()) seasonParts.add(tourn.season)
+        if (m.matchNumberLabel.isNotBlank()) seasonParts.add(m.matchNumberLabel)
+        val seasonLine = seasonParts.joinToString(" • ")
+        val seasonRow = root.findViewById<View>(R.id.detailSeasonRow)
+        if (seasonLine.isBlank()) {
+            seasonRow.visibility = View.GONE
+        } else {
+            seasonRow.visibility = View.VISIBLE
+            root.findViewById<TextView>(R.id.detailSeasonText).text = seasonLine
+        }
+
+        root.findViewById<View>(R.id.detailSportPill).background = roundedBg(
+            COLOR_SURFACE_CONTAINER_HIGH, 999f, COLOR_OUTLINE_VARIANT, dp(1)
+        )
+        root.findViewById<TextView>(R.id.detailSportPillText).text = m.sportNameResolved
+        root.findViewById<View>(R.id.detailLineupBadge).visibility =
+            if (m.lineupAnnouncedBadge) View.VISIBLE else View.GONE
+
+        // Test Day N badge (home-card rule: cricket Test, not upcoming).
+        val fmtKey = m.matchFormat.lowercase().replace(' ', '_').replace('-', '_')
+        val dayBadge = root.findViewById<TextView>(R.id.detailTestDayBadge)
+        if (m.isCricket && fmtKey == "test" && m.effectiveStatus != "upcoming") {
+            dayBadge.visibility = View.VISIBLE
+            dayBadge.text = "Day ${data?.testDay ?: m.testDay ?: 1}"
+            val gradient = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EA580C"))
+            )
+            gradient.cornerRadius = 999f
+            dayBadge.background = gradient
+            dayBadge.setTextColor(Color.WHITE)
+        } else {
+            dayBadge.visibility = View.GONE
+        }
+
+        root.findViewById<View>(R.id.detailLogoWrapA).background = roundedBg(
+            logoTileBg(m.teamA.logoBackgroundColor, Color.parseColor("#1E293B")),
+            dp(8).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
+        )
+        root.findViewById<View>(R.id.detailLogoWrapB).background = roundedBg(
+            logoTileBg(m.teamB.logoBackgroundColor, Color.parseColor("#1E293B")),
+            dp(8).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
+        )
+        ImageLoader.load(
+            m.teamA.logoUrl, root.findViewById(R.id.detailLogoA),
+            root.findViewById(R.id.detailInitialsA), m.teamA.initials
+        )
+        ImageLoader.load(
+            m.teamB.logoUrl, root.findViewById(R.id.detailLogoB),
+            root.findViewById(R.id.detailInitialsB), m.teamB.initials
+        )
+        root.findViewById<TextView>(R.id.detailNameA).text = m.teamA.name
+        root.findViewById<TextView>(R.id.detailNameB).text = m.teamB.name
+
+        // Header scores: manual-scoreboard rule hides them for
+        // manual-source matches unless the admin opted in.
+        val showScores = data?.showHeaderScores ?: m.showScores
+        val showA = showScores && m.scoreAParts != null
+        val showB = showScores && m.scoreBParts != null
+        val scoreTextA = root.findViewById<TextView>(R.id.detailScoreTextA)
+        val oversTextA = root.findViewById<TextView>(R.id.detailOversTextA)
+        val scoreTextB = root.findViewById<TextView>(R.id.detailScoreTextB)
+        val oversTextB = root.findViewById<TextView>(R.id.detailOversTextB)
+        scoreTextA.visibility = if (showA) View.VISIBLE else View.GONE
+        oversTextA.visibility =
+            if (showA && m.scoreAParts?.oversFormatted != null) View.VISIBLE else View.GONE
+        scoreTextB.visibility = if (showB) View.VISIBLE else View.GONE
+        oversTextB.visibility =
+            if (showB && m.scoreBParts?.oversFormatted != null) View.VISIBLE else View.GONE
+        if (showA) {
+            scoreTextA.text = m.scoreAParts!!.score
+            scoreTextA.setTextColor(onSurface)
+            oversTextA.text = "(${m.scoreAParts.oversFormatted} ov)"
+        }
+        if (showB) {
+            scoreTextB.text = m.scoreBParts!!.score
+            scoreTextB.setTextColor(onSurface)
+            oversTextB.text = "(${m.scoreBParts.oversFormatted} ov)"
+        }
+
+        // Centre column: exactly one block visible (mirror the card).
+        val centerScore = root.findViewById<TextView>(R.id.detailCenterScore)
+        val centerPill = root.findViewById<TextView>(R.id.detailCenterPill)
+        val startsInLabel = root.findViewById<View>(R.id.detailStartsInLabel)
+        val countdownBoxes = root.findViewById<View>(R.id.detailCountdownBoxes)
+        val resultCenterText = root.findViewById<TextView>(R.id.detailResultCenterText)
+        val vsBadge = root.findViewById<View>(R.id.detailVsBadge)
+        centerScore.visibility = View.GONE
+        centerPill.visibility = View.GONE
+        startsInLabel.visibility = View.GONE
+        countdownBoxes.visibility = View.GONE
+        resultCenterText.visibility = View.GONE
+        vsBadge.visibility = View.GONE
+        val isFootballScore = m.isFootball &&
+            (m.effectiveStatus == "live" || m.effectiveStatus == "completed")
+        val resultLine = if (!m.resultText.isNullOrBlank()) {
+            if (!m.resultMargin.isNullOrBlank()) "${m.resultText} by ${m.resultMargin}" else m.resultText
+        } else {
+            null
+        }
+        var showResultBelow = false
+        when {
+            isFootballScore -> {
+                centerScore.visibility = View.VISIBLE
+                centerScore.text = "${m.scoreA ?: "0"} : ${m.scoreB ?: "0"}"
+                centerPill.visibility = View.VISIBLE
+                if (m.effectiveStatus == "completed") {
+                    centerPill.text = "FT"
+                    centerPill.background = roundedBg(Color.parseColor("#334155"), 999f)
+                    centerPill.setTextColor(Color.WHITE)
+                } else if (m.isHalfTime) {
+                    centerPill.text = "HT"
+                    centerPill.background = roundedBg(Color.parseColor("#DC2626"), 999f)
+                    centerPill.setTextColor(Color.WHITE)
+                } else {
+                    centerPill.background = roundedBg(COLOR_SURFACE_CONTAINER_HIGH, 999f)
+                    centerPill.setTextColor(primary)
+                }
+                showResultBelow = m.effectiveStatus == "completed" && resultLine != null
+            }
+            m.effectiveStatus == "upcoming" -> {
+                val diff = m.startTs?.let { it - System.currentTimeMillis() / 1000 }
+                if (diff != null && diff > 0 && diff <= 48L * 3600L) {
+                    startsInLabel.visibility = View.VISIBLE
+                    countdownBoxes.visibility = View.VISIBLE
+                    root.findViewById<TextView>(R.id.detailCdH).typeface = Typeface.MONOSPACE
+                    root.findViewById<TextView>(R.id.detailCdM).typeface = Typeface.MONOSPACE
+                    root.findViewById<TextView>(R.id.detailCdS).typeface = Typeface.MONOSPACE
+                    root.findViewById<View>(R.id.detailCdH).background = roundedBg(
+                        COLOR_SURFACE_CONTAINER_HIGH, dp(8).toFloat(),
+                        COLOR_OUTLINE_VARIANT, dp(1)
+                    )
+                    root.findViewById<View>(R.id.detailCdM).background = roundedBg(
+                        COLOR_SURFACE_CONTAINER_HIGH, dp(8).toFloat(),
+                        COLOR_OUTLINE_VARIANT, dp(1)
+                    )
+                    root.findViewById<View>(R.id.detailCdS).background = roundedBg(
+                        COLOR_SURFACE_CONTAINER_HIGH, dp(8).toFloat(),
+                        COLOR_OUTLINE_VARIANT, dp(1)
+                    )
+                    centerScore.typeface = Typeface.MONOSPACE
+                    centerPill.typeface = Typeface.MONOSPACE
+                    tickClock()
+                } else {
+                    vsBadge.visibility = View.VISIBLE
+                }
+            }
+            m.effectiveStatus == "completed" && m.isCricket && resultLine != null -> {
+                resultCenterText.visibility = View.VISIBLE
+                resultCenterText.text = resultLine
+            }
+            else -> {
+                vsBadge.visibility = View.VISIBLE
+            }
+        }
+        root.findViewById<View>(R.id.detailVsBadge).background = ovalBg(COLOR_SURFACE_CONTAINER_HIGH)
+
+        // Football goals grid in the header (either team has goals).
+        val scorersRow = root.findViewById<LinearLayout>(R.id.detailScorersRow)
+        val scorersA = root.findViewById<LinearLayout>(R.id.detailScorersA)
+        val scorersB = root.findViewById<LinearLayout>(R.id.detailScorersB)
+        scorersA.removeAllViews()
+        scorersB.removeAllViews()
+        if (!isFootballScore || (m.goalsA.isEmpty() && m.goalsB.isEmpty())) {
+            scorersRow.visibility = View.GONE
+        } else {
+            scorersRow.visibility = View.VISIBLE
+            for (goal in m.goalsA) scorersA.addView(goalText(goal, onSurface, leftAligned = true))
+            for (goal in m.goalsB) scorersB.addView(goalText(goal, onSurface, leftAligned = false))
+            scorersA.visibility = if (m.goalsA.isEmpty()) View.INVISIBLE else View.VISIBLE
+            scorersB.visibility = if (m.goalsB.isEmpty()) View.INVISIBLE else View.VISIBLE
+        }
+
+        // Toss line (cricket only, site card rule).
+        val tossText = root.findViewById<TextView>(R.id.detailTossText)
+        if (m.isCricket && m.tossWinnerName.isNotBlank() && m.tossDecision.isNotBlank()) {
+            tossText.visibility = View.VISIBLE
+            val decision = if (m.tossDecision.equals("bat", ignoreCase = true)) "Bat" else "Bowl"
+            tossText.text = "${m.tossWinnerName} elected to $decision"
+        } else {
+            tossText.visibility = View.GONE
+        }
+
+        val resultText = root.findViewById<TextView>(R.id.detailResultText)
+        if (showResultBelow) {
+            resultText.visibility = View.VISIBLE
+            resultText.text = resultLine
+        } else {
+            resultText.visibility = View.GONE
+        }
+
+        val venueRow = root.findViewById<View>(R.id.detailVenueRow)
+        if (m.venue.isBlank()) {
+            venueRow.visibility = View.GONE
+        } else {
+            venueRow.visibility = View.VISIBLE
+            root.findViewById<TextView>(R.id.detailVenueText).text = m.venue
+        }
+        val timePart = formatClockTime(m.startTs).ifBlank { data?.matchTime.orEmpty() }
+        val dateTimeText = root.findViewById<TextView>(R.id.detailDateTimeText)
+        val dateLabel = m.dateLabel.ifBlank { data?.matchDate.orEmpty() }
+        if (dateLabel.isBlank() && timePart.isBlank()) {
+            dateTimeText.visibility = View.GONE
+        } else {
+            dateTimeText.visibility = View.VISIBLE
+            val sb = SpannableStringBuilder()
+            val muted = ContextCompat.getColor(ctx, R.color.text_secondary)
+            if (dateLabel.isNotBlank()) {
+                val start = sb.length
+                sb.append(dateLabel)
+                sb.setSpan(ForegroundColorSpan(primary), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (timePart.isNotBlank()) {
+                if (sb.isNotEmpty()) {
+                    val start = sb.length
+                    sb.append(" • ")
+                    sb.setSpan(ForegroundColorSpan(muted), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                val start = sb.length
+                sb.append(timePart)
+                sb.setSpan(ForegroundColorSpan(muted), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (m.startTs != null) {
+                    val tzStart = sb.length
+                    sb.append(" (${tzOffsetLabel(m.startTs)})")
+                    sb.setSpan(ForegroundColorSpan(primary), tzStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            dateTimeText.text = sb
+        }
+
+        applyStatusBadge(root.findViewById(R.id.detailStatusBadge), m.effectiveStatus, m.isStumps)
+    }
+
+    private fun goalText(goal: FeedGoal, textColor: Int, leftAligned: Boolean): TextView {
+        val minute = if (goal.minute.isBlank()) "" else " ${goal.minute}′"
+        return TextView(activity).apply {
+            text = if (leftAligned) "⚽ ${goal.player}$minute" else "${goal.player}$minute ⚽"
+            textSize = 10f
+            setTextColor(textColor)
+            gravity = if (leftAligned) Gravity.START else Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
+
+    // ---- sponsor notices ----
+
+    private fun renderNotices(container: LinearLayout, notices: List<SponsorNotice>) {
+        container.removeAllViews()
+        if (notices.isEmpty()) {
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+        for (notice in notices) {
+            val bg = parseColorSafe(notice.backgroundColor, COLOR_SURFACE_CONTAINER)
+            val fg = parseColorSafe(notice.textColor, Color.parseColor("#F1F5F9"))
+            val view = TextView(activity).apply {
+                text = htmlText(notice.content)
+                textSize = 12f
+                setTextColor(fg)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                background = roundedBg(bg, dp(8).toFloat())
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (container.childCount > 0) topMargin = dp(8)
+                }
+            }
+            container.addView(view)
+        }
+    }
+
+    /** Sanitised HTML from the feed rendered as styled text. The
+     * feed already applies the site's sanitisation allowlist; the
+     * fallback strips tags to plain text. */
+    private fun htmlText(html: String): CharSequence {
+        if (html.isBlank()) return ""
+        return try {
+            @Suppress("DEPRECATION")
+            Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY)
+        } catch (_: Exception) {
+            html.replace(Regex("<[^>]*>"), "")
+        }
+    }
+
+    /**
+     * DB team ids from the raw match row (feed_enrich passes the
+     * columns through; FeedTeam carries no id). Used to split
+     * playing-XI rows and substitutions by team, exactly as the
+     * site splits on match_playing_xi.team_id.
+     */
+    private fun teamAId(): String {
+        val json = detailData?.matchJson ?: return ""
+        return json.optString("ta_id", "").ifBlank { json.optString("team_a_id", "") }
+    }
+
+    private fun teamBId(): String {
+        val json = detailData?.matchJson ?: return ""
+        return json.optString("tb_id", "").ifBlank { json.optString("team_b_id", "") }
+    }
+
+    /** Playing-XI rows split by team id; rows with an unknown or
+     * blank team id land in neither list. */
+    private fun splitXiByTeam(): Pair<List<PlayingXiPlayer>, List<PlayingXiPlayer>> {
+        val aId = teamAId()
+        val bId = teamBId()
+        if (aId.isBlank() && bId.isBlank()) return emptyList<PlayingXiPlayer>() to emptyList()
+        val aList = playingXi.filter { it.teamId.isNotBlank() && it.teamId == aId }
+        val bList = playingXi.filter { it.teamId.isNotBlank() && it.teamId == bId }
+        return aList to bList
+    }
+
+    // ---- servers / player area ----
+
+    private fun renderServers() {
+        val chipsRow = root.findViewById<LinearLayout>(R.id.detailServerChips)
+        val countText = root.findViewById<TextView>(R.id.detailServerCount)
+        val loadingText = root.findViewById<TextView>(R.id.detailServersLoadingText)
+        val noServersText = root.findViewById<TextView>(R.id.detailNoServersText)
+        val scroll = root.findViewById<View>(R.id.detailServerScroll)
+
+        chipsRow.removeAllViews()
+        if (!serversLoaded) {
+            loadingText.visibility = View.VISIBLE
+            noServersText.visibility = View.GONE
+            scroll.visibility = View.VISIBLE
+            countText.text = ""
+            return
+        }
+        loadingText.visibility = View.GONE
+        if (servers.isEmpty() && defaultIframe == null) {
+            scroll.visibility = View.GONE
+            noServersText.visibility = View.VISIBLE
+            countText.text = ""
+            return
+        }
+        scroll.visibility = View.VISIBLE
+        noServersText.visibility = View.GONE
+        countText.text = if (servers.isNotEmpty()) {
+            "${servers.size} Streams Available"
+        } else {
+            ""
+        }
+        for (server in servers) {
+            chipsRow.addView(serverChip(server))
+        }
+        if (defaultIframe != null) {
+            chipsRow.addView(defaultIframeChip())
+        }
+    }
+
+    /** The host player switched servers (overlay chip /
+     * auto-advance after an error): keep this selector's checkmark
+     * in sync without re-rendering anything else. */
+    fun onPlayerServerChanged(serverId: String) {
+        if (serverId.isBlank() || serverId == selectedServerId) return
+        selectedServerId = serverId
+        if (serversLoaded) renderServers()
+    }
+
+    private fun serverChip(server: FeedServerInfo): View {
+        val selected = server.id == selectedServerId
+        val nameView = TextView(activity).apply {
+            text = if (selected) "✓ ${server.name}" else server.name
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val subView = TextView(activity).apply {
+            text = "HD LIVE"
+            textSize = 8f
+            setTextColor(Color.parseColor("#FFFFFFB3"))
+            gravity = Gravity.CENTER
+            visibility = if (selected) View.VISIBLE else View.GONE
+        }
+        val chip = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = roundedBg(
+                if (selected) Color.parseColor("#FF7A2F") else COLOR_SURFACE_CONTAINER_HIGH,
+                dp(12).toFloat(),
+                if (selected) null else COLOR_OUTLINE_VARIANT,
+                dp(1)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            addView(nameView)
+            addView(subView)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                selectedServerId = server.id
+                renderServers()
+                callbacks.onServerSelected(server.id)
+            }
+        }
+        return chip
+    }
+
+    /** Default-iframe fallback: a WebView chip, never native playback. */
+    private fun defaultIframeChip(): View {
+        val nameView = TextView(activity).apply {
+            text = "Default"
+            textSize = 11f
+            setTextColor(Color.parseColor("#F1F5F9"))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }
+        val subView = TextView(activity).apply {
+            text = "WEBVIEW"
+            textSize = 8f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+        }
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = roundedBg(
+                COLOR_SURFACE_CONTAINER_HIGH, dp(12).toFloat(),
+                COLOR_OUTLINE_VARIANT, dp(1)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            addView(nameView)
+            addView(subView)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { finishWithFallback() }
+        }
+    }
+
+    private fun openPointsTable() {
+        val m = match ?: return
+        val tournSlug = m.tournament?.slug.orEmpty()
+        if (tournSlug.isBlank()) return
+        // The tournament page URL comes from the feed (tournament.php
+        // builds web_url server-side); never constructed in the app.
+        MatchDetailFeed.fetchTournamentWebUrl(activity, tournSlug) { url ->
+            if (url != null) {
+                callbacks.onOpenInWebView(url)
+            } else {
+                Toast.makeText(
+                    activity, "Could not open the points table.", Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    /** Default-iframe chip: open the match page in the host's
+     * WebView fallback path (never native playback). */
+    private fun finishWithFallback() {
+        callbacks.onOpenInWebView(webUrl)
+    }
+
+    // ---- API live-score section ----
+
+    private fun renderApiScore() {
+        val card = root.findViewById<View>(R.id.detailApiScoreCard)
+        val score = apiScore
+        if (!apiScoreEnabled || score == null) {
+            card.visibility = View.GONE
+            return
+        }
+        card.visibility = View.VISIBLE
+        val m = match
+        val statusView = root.findViewById<TextView>(R.id.detailApiScoreStatus)
+        if (score.status.isNotBlank()) {
+            statusView.visibility = View.VISIBLE
+            statusView.text = score.status.uppercase(Locale.US)
+            statusView.background = roundedBg(
+                Color.parseColor("#1AFF7A2F"), 999f
+            )
+            statusView.setTextColor(ContextCompat.getColor(activity, R.color.primary))
+        } else {
+            statusView.visibility = View.GONE
+        }
+        val rows = root.findViewById<LinearLayout>(R.id.detailApiScoreRows)
+        rows.removeAllViews()
+        val pairs = listOf(
+            Triple(score.homeName.ifBlank { m?.teamA?.name.orEmpty() }, score.homeScore, score.homeOvers) to (m?.teamA),
+            Triple(score.awayName.ifBlank { m?.teamB?.name.orEmpty() }, score.awayScore, score.awayOvers) to (m?.teamB)
+        )
+        for ((info, team) in pairs) {
+            val (name, scoreText, overs) = info
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val logo = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            }
+            ImageLoader.load(team?.logoUrl, logo, null, "", 64)
+            val nameView = TextView(activity).apply {
+                text = name
+                textSize = 13f
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setPadding(dp(8), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val scoreView = TextView(activity).apply {
+                text = scoreText + if (overs.isNotBlank()) " ($overs ov)" else ""
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#F1F5F9"))
+            }
+            row.addView(logo)
+            row.addView(nameView)
+            row.addView(scoreView)
+            rows.addView(row)
+        }
+        val tossView = root.findViewById<TextView>(R.id.detailApiScoreToss)
+        if (score.toss.isNotBlank()) {
+            tossView.visibility = View.VISIBLE
+            tossView.text = "Toss: ${score.toss}"
+        } else {
+            tossView.visibility = View.GONE
+        }
+        val infoView = root.findViewById<TextView>(R.id.detailApiScoreInfo)
+        if (score.statusInfo.isNotBlank()) {
+            infoView.visibility = View.VISIBLE
+            infoView.text = score.statusInfo
+        } else {
+            infoView.visibility = View.GONE
+        }
+        val tables = root.findViewById<LinearLayout>(R.id.detailApiScoreTables)
+        tables.removeAllViews()
+        addScoreTable(tables, "Batsmen", score.batsmen)
+        addScoreTable(tables, "Bowlers", score.bowlers)
+        val syncedView = root.findViewById<TextView>(R.id.detailApiScoreSynced)
+        if (score.lastSyncedAt.isNotBlank()) {
+            syncedView.visibility = View.VISIBLE
+            syncedView.text = "Last synced: ${score.lastSyncedAt}"
+        } else {
+            syncedView.visibility = View.GONE
+        }
+    }
+
+    private fun addScoreTable(container: LinearLayout, label: String, entries: List<ApiScoreEntry>) {
+        if (entries.isEmpty()) return
+        val heading = TextView(activity).apply {
+            text = label
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        container.addView(heading)
+        for (entry in entries) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            val nameView = TextView(activity).apply {
+                text = entry.name
+                textSize = 12f
+                setTextColor(Color.parseColor("#F1F5F9"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val valueView = TextView(activity).apply {
+                text = entry.value
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#F1F5F9"))
+            }
+            row.addView(nameView)
+            row.addView(valueView)
+            container.addView(row)
+        }
+    }
+
+    // ---- football tabs ----
+
+    private fun renderFootballSection() {
+        val m = match ?: return
+        val card = root.findViewById<View>(R.id.detailFootballCard)
+        if (!m.isFootball) {
+            card.visibility = View.GONE
+            return
+        }
+        card.visibility = View.VISIBLE
+        val statusText = buildString {
+            append("Status: ${m.effectiveStatus}")
+            if (m.matchMinute != null) append(" • Minute: ${m.matchMinute}′")
+        }
+        root.findViewById<TextView>(R.id.detailFootballStatus).text = statusText
+        selectTab(currentTab, force = true)
+        renderLineupsTab()
+        renderGoalsTab()
+        renderSubsTab()
+    }
+
+    private fun selectTab(index: Int, force: Boolean = false) {
+        if (!force && index == currentTab) return
+        currentTab = index
+        val lineupsBtn = root.findViewById<Button>(R.id.detailTabLineups)
+        val goalsBtn = root.findViewById<Button>(R.id.detailTabGoals)
+        val subsBtn = root.findViewById<Button>(R.id.detailTabSubs)
+        styleTabButton(lineupsBtn, index == 0)
+        styleTabButton(goalsBtn, index == 1)
+        styleTabButton(subsBtn, index == 2)
+        root.findViewById<View>(R.id.detailTabLineupsPanel).visibility =
+            if (index == 0) View.VISIBLE else View.GONE
+        root.findViewById<View>(R.id.detailTabGoalsPanel).visibility =
+            if (index == 1) View.VISIBLE else View.GONE
+        root.findViewById<View>(R.id.detailTabSubsPanel).visibility =
+            if (index == 2) View.VISIBLE else View.GONE
+    }
+
+    private fun styleTabButton(button: Button, selected: Boolean) {
+        if (selected) {
+            button.background = roundedBg(Color.parseColor("#FF7A2F"), 999f)
+            button.setTextColor(Color.parseColor("#1C0B00"))
+        } else {
+            button.background = roundedBg(
+                COLOR_SURFACE_CONTAINER_HIGH, 999f, COLOR_OUTLINE_VARIANT, dp(1)
+            )
+            button.setTextColor(Color.parseColor("#F1F5F9"))
+        }
+    }
+
+    private fun renderLineupsTab() {
+        val m = match ?: return
+        val panel = root.findViewById<LinearLayout>(R.id.detailTabLineupsPanel)
+        panel.removeAllViews()
+        val (aList, bList) = splitXiByTeam()
+        if (aList.isEmpty() && bList.isEmpty() && playingXi.isNotEmpty()) {
+            // Rows exist but carry no usable team id: show them as
+            // one combined list rather than hiding the lineups.
+            panel.addView(listHeading("Players (${playingXi.size})"))
+            for (player in playingXi) {
+                panel.addView(benchRow(player, showRoleChip = true, roleChipText = player.role))
+            }
+            return
+        }
+        val aStarters = PitchLineup.starters(aList)
+        val bStarters = PitchLineup.starters(bList)
+        if (aStarters.isEmpty() && bStarters.isEmpty() &&
+            PitchLineup.bench(aList).isEmpty() && PitchLineup.bench(bList).isEmpty()
+        ) {
+            panel.addView(emptyText("Lineups will be announced before kickoff."))
+            return
+        }
+        if (PitchLineup.isPitchUsable(aStarters + bStarters)) {
+            panel.addView(
+                buildPitchView(aStarters, bStarters, m)
+            )
+            panel.addView(buildBenchColumns(aList, bList, m))
+        } else {
+            // No formation / roles: list view, same as render_playing_xi.
+            panel.addView(buildXiListView(aList, bList, m, footballFallback = true))
+        }
+    }
+
+    private fun buildPitchView(
+        aStarters: List<PlayingXiPlayer>,
+        bStarters: List<PlayingXiPlayer>,
+        m: FeedMatch
+    ): View {
+        val rowsA = PitchLineup.buildRows(aStarters)
+        val rowsB = PitchLineup.buildRows(bStarters)
+        val subsA = substitutions.filter { it.teamId.isNotBlank() && it.teamId == teamAId() }
+        val subsB = substitutions.filter { it.teamId.isNotBlank() && it.teamId == teamBId() }
+
+        val pitch = FrameLayout(activity).apply {
+            minimumHeight = dp(520)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#14532d"),
+                    Color.parseColor("#166534"),
+                    Color.parseColor("#16a34a"),
+                    Color.parseColor("#166534"),
+                    Color.parseColor("#14532d")
+                )
+            ).apply { cornerRadius = dp(16).toFloat() }
+            clipToOutline = true
+        }
+        pitch.addView(
+            PitchMarkingsView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+        )
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+        // Team B on top.
+        content.addView(pitchHead(m.teamB, rowsB.formationLabel, PitchLineup.COLORS_B))
+        val topHalf = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        for (row in rowsB.rows) {
+            topHalf.addView(pitchRow(row, detailGoalsB, subsB, PitchLineup.COLORS_B))
+        }
+        content.addView(topHalf)
+        val divider = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            )
+            setBackgroundColor(Color.parseColor("#33FFFFFF"))
+        }
+        content.addView(divider)
+        val bottomHalf = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        for (row in rowsA.rows.asReversed()) {
+            bottomHalf.addView(pitchRow(row, detailGoalsA, subsA, PitchLineup.COLORS_A))
+        }
+        content.addView(bottomHalf)
+        content.addView(pitchHead(m.teamA, rowsA.formationLabel, PitchLineup.COLORS_A))
+        pitch.addView(content)
+        return pitch
+    }
+
+    private fun pitchHead(team: FeedTeam, label: String, colors: Pair<String, String>): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        val logo = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+        }
+        ImageLoader.load(team.logoUrl, logo, null, "", 64)
+        val nameView = TextView(activity).apply {
+            text = team.shortName.ifBlank { team.name }.uppercase(Locale.US)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(6), 0, dp(6), 0)
+            setShadowLayer(4f, 0f, 1f, Color.parseColor("#99000000"))
+        }
+        row.addView(logo)
+        row.addView(nameView)
+        if (label.isNotBlank()) {
+            val labelView = TextView(activity).apply {
+                text = label
+                textSize = 10f
+                typeface = Typeface.MONOSPACE
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor(colors.second))
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = roundedBg(Color.parseColor(colors.first), dp(4).toFloat())
+            }
+            row.addView(labelView)
+        }
+        return row
+    }
+
+    /** One pitch row: chips spread evenly (the site's flex
+     * justify-around); the parsed side only orders the cells. */
+    private fun pitchRow(
+        row: List<PitchCell>,
+        goals: List<DetailGoal>,
+        subs: List<DetailSubstitution>,
+        colors: Pair<String, String>
+    ): View {
+        val rowLayout = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        for (cell in row) {
+            val chip = playerChip(cell.player, goals, subs, colors)
+            chip.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            rowLayout.addView(chip)
+        }
+        return rowLayout
+    }
+
+    private fun playerChip(
+        player: PlayingXiPlayer,
+        goals: List<DetailGoal>,
+        subs: List<DetailSubstitution>,
+        colors: Pair<String, String>
+    ): View {
+        val scored = PitchLineup.goalsScored(player, goals)
+        val subOut = PitchLineup.subbedOff(player, subs)
+        val stack = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val badgeHost = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+        }
+        val jersey = JerseyView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(36), dp(39), Gravity.CENTER)
+            setColors(colors.first, colors.second)
+            number = player.jerseyNumber
+        }
+        badgeHost.addView(jersey)
+        if (scored > 0) {
+            badgeHost.addView(TextView(activity).apply {
+                text = "⚽" + if (scored > 1) "×$scored" else ""
+                textSize = 11f
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END
+                )
+            })
+        }
+        if (subOut != null) {
+            badgeHost.addView(TextView(activity).apply {
+                text = "⬇${subOut.minute}′"
+                textSize = 7f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(1), dp(4), dp(1))
+                background = roundedBg(Color.parseColor("#DC2626"), 999f)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END
+                )
+            })
+        }
+        if (player.isCaptain || player.isViceCaptain) {
+            badgeHost.addView(TextView(activity).apply {
+                text = if (player.isCaptain) "C" else "V"
+                textSize = 8f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.BLACK)
+                gravity = Gravity.CENTER
+                background = ovalBg(if (player.isCaptain) Color.parseColor("#FACC15") else Color.parseColor("#E5E7EB"))
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP or Gravity.START)
+            })
+        }
+        stack.addView(badgeHost)
+        stack.addView(TextView(activity).apply {
+            text = player.name
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setShadowLayer(3f, 0f, 1f, Color.parseColor("#99000000"))
+            setPadding(dp(2), 0, dp(2), 0)
+        })
+        if (player.role.isNotBlank()) {
+            stack.addView(TextView(activity).apply {
+                text = player.role
+                textSize = 7f
+                setTextColor(Color.parseColor("#80FFFFFF"))
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(2), 0, dp(2), 0)
+            })
+        }
+        return stack
+    }
+
+    private fun buildBenchColumns(
+        aList: List<PlayingXiPlayer>,
+        bList: List<PlayingXiPlayer>,
+        m: FeedMatch
+    ): View {
+        val aBench = PitchLineup.bench(aList)
+        val bBench = PitchLineup.bench(bList)
+        if (aBench.isEmpty() && bBench.isEmpty()) {
+            return View(activity).apply { visibility = View.GONE }
+        }
+        val columns = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        columns.addView(benchColumn(m.teamA, aBench).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        columns.addView(benchColumn(m.teamB, bBench).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        return columns
+    }
+
+    private fun benchColumn(team: FeedTeam, bench: List<PlayingXiPlayer>): View {
+        val column = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        column.addView(TextView(activity).apply {
+            text = team.name
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+        })
+        if (bench.isNotEmpty()) {
+            column.addView(TextView(activity).apply {
+                text = "BENCH (${bench.size})"
+                textSize = 10f
+                setTextColor(ContextCompat.getColor(context, R.color.primary))
+                setPadding(0, dp(6), 0, dp(2))
+            })
+            for (player in bench) {
+                column.addView(benchRow(player, showRoleChip = true, roleChipText = player.role))
+            }
+        }
+        return column
+    }
+
+    /** Bench / XI list row: avatar, name, C/VC/WK badges, role chip.
+     * The avatar image rule mirrors the site: URLs containing
+     * icon512.png or placeholder are treated as no image.
+     * [roleChipText] is the chip text: the full role for football
+     * rows, the short roleLabel() form for cricket rows. */
+    private fun benchRow(
+        player: PlayingXiPlayer,
+        showRoleChip: Boolean,
+        roleChipText: String
+    ): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundedBg(Color.parseColor("#33FFFFFF"), dp(8).toFloat())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2) }
+        }
+        val avatarWrap = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            background = ovalBg(COLOR_SURFACE_CONTAINER_HIGH)
+        }
+        val avatar = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val fallback = TextView(activity).apply {
+            text = player.role.firstOrNull()?.uppercase().orEmpty().ifBlank { "P" }
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        avatarWrap.addView(avatar)
+        avatarWrap.addView(fallback)
+        val imageOk = !player.image.isNullOrBlank() &&
+            !player.image.contains("icon512.png") &&
+            !player.image.contains("placeholder")
+        if (imageOk) {
+            ImageLoader.load(player.image, avatar, fallback, "")
+        } else {
+            avatar.visibility = View.GONE
+            fallback.visibility = View.VISIBLE
+        }
+        row.addView(avatarWrap)
+        val nameView = TextView(activity).apply {
+            text = player.name
+            textSize = 12f
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setPadding(dp(8), 0, dp(4), 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(nameView)
+        if (player.isCaptain) row.addView(miniBadge("C", "#F59E0B"))
+        if (player.isViceCaptain) row.addView(miniBadge("VC", "#3B82F6"))
+        if (player.isWicketKeeper) row.addView(miniBadge("WK", "#10B981"))
+        if (showRoleChip && roleChipText.isNotBlank()) {
+            row.addView(TextView(activity).apply {
+                text = roleChipText
+                textSize = 8f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = roundedBg(COLOR_SURFACE_CONTAINER_HIGH, dp(4).toFloat())
+            })
+        }
+        return row
+    }
+
+    private fun miniBadge(text: String, colorHex: String): View {
+        return TextView(activity).apply {
+            this.text = text
+            textSize = 8f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+            background = roundedBg(Color.parseColor(colorHex), 999f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(4) }
+        }
+    }
+
+    private fun renderGoalsTab() {
+        val m = match ?: return
+        val panel = root.findViewById<LinearLayout>(R.id.detailTabGoalsPanel)
+        panel.removeAllViews()
+        if (detailGoalsA.isEmpty() && detailGoalsB.isEmpty()) {
+            panel.addView(emptyText("No goals yet."))
+            return
+        }
+        for ((goals, team) in listOf(detailGoalsA to m.teamA, detailGoalsB to m.teamB)) {
+            if (goals.isEmpty()) continue
+            val block = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val head = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(4))
+            }
+            val logo = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+            }
+            ImageLoader.load(team.logoUrl, logo, null, "", 64)
+            head.addView(logo)
+            head.addView(TextView(activity).apply {
+                text = team.shortName.ifBlank { team.name }
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(6), 0, 0, 0)
+            })
+            block.addView(head)
+            for (goal in goals) {
+                val suffix = buildString {
+                    if (goal.type == "penalty") append(" (P)")
+                    if (goal.type == "own_goal") append(" (OG)")
+                    if (goal.assist.isNotBlank()) append(" (a: ${goal.assist})")
+                }
+                block.addView(TextView(activity).apply {
+                    text = "⚽ ${goal.player} ${goal.minute}′$suffix"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#F1F5F9"))
+                    setPadding(0, dp(3), 0, dp(3))
+                })
+            }
+            panel.addView(block)
+        }
+    }
+
+    private fun renderSubsTab() {
+        val panel = root.findViewById<LinearLayout>(R.id.detailTabSubsPanel)
+        panel.removeAllViews()
+        if (substitutions.isEmpty()) {
+            panel.addView(emptyText("No substitutions yet."))
+            return
+        }
+        for (sub in substitutions) {
+            panel.addView(TextView(activity).apply {
+                text = "${sub.minute}′ — ${sub.playerOut} off, ${sub.playerIn} on"
+                textSize = 12f
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setPadding(0, dp(3), 0, dp(3))
+            })
+        }
+    }
+
+    private fun emptyText(text: String): View {
+        return TextView(activity).apply {
+            this.text = text
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(4), 0, dp(4))
+        }
+    }
+
+    // ---- points table button ----
+
+    private fun renderPointsButton() {
+        val m = match ?: return
+        val button = root.findViewById<Button>(R.id.detailPointsButton)
+        if (!hasPointsTable || m.tournament?.slug.isNullOrBlank()) {
+            button.visibility = View.GONE
+            return
+        }
+        button.visibility = View.VISIBLE
+        button.background = roundedBg(Color.parseColor("#1AFF7A2F"), dp(8).toFloat())
+        button.setTextColor(ContextCompat.getColor(activity, R.color.primary))
+    }
+
+    // ---- Playing XI list (non-football) ----
+
+    private fun renderXiSection() {
+        val m = match ?: return
+        val card = root.findViewById<View>(R.id.detailXiCard)
+        val data = detailData
+        if (m.isFootball || data == null || !data.showPlayingXi || playingXi.isEmpty()) {
+            card.visibility = View.GONE
+            return
+        }
+        card.visibility = View.VISIBLE
+        val (aList, bList) = splitXiByTeam()
+        val lists = root.findViewById<LinearLayout>(R.id.detailXiLists)
+        lists.removeAllViews()
+        if (aList.isEmpty() && bList.isEmpty()) {
+            // Rows exist but carry no usable team id: one combined
+            // list rather than hiding the XI.
+            root.findViewById<TextView>(R.id.detailXiTitle).text = "Playing XI"
+            root.findViewById<TextView>(R.id.detailXiSubtitle).text = "Starting lineup for both teams"
+            lists.addView(listHeading("Players (${playingXi.size})"))
+            for (player in playingXi) {
+                lists.addView(
+                    benchRow(
+                        player,
+                        showRoleChip = true,
+                        roleChipText = PitchLineup.roleLabel(player.role).ifBlank { player.role }
+                    )
+                )
+            }
+            return
+        }
+        val hasXi = PitchLineup.starters(aList).isNotEmpty() || PitchLineup.starters(bList).isNotEmpty()
+        root.findViewById<TextView>(R.id.detailXiTitle).text = if (hasXi) "Playing XI" else "Full Squad"
+        root.findViewById<TextView>(R.id.detailXiSubtitle).text =
+            if (hasXi) "Starting lineup for both teams" else "Squad players for both teams"
+        lists.addView(buildXiListView(aList, bList, m, footballFallback = false))
+    }
+
+    /** List view shared by the football fallback and the cricket XI. */
+    private fun buildXiListView(
+        aList: List<PlayingXiPlayer>,
+        bList: List<PlayingXiPlayer>,
+        m: FeedMatch,
+        footballFallback: Boolean
+    ): View {
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for ((team, list) in listOf(m.teamA to aList, m.teamB to bList)) {
+            val xi = PitchLineup.starters(list)
+            val bench = PitchLineup.bench(list)
+            if (xi.isEmpty() && bench.isEmpty()) continue
+            val head = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(4))
+            }
+            val logo = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            }
+            ImageLoader.load(team.logoUrl, logo, null, "", 64)
+            head.addView(logo)
+            head.addView(TextView(activity).apply {
+                text = "${team.name} (${xi.size + bench.size})"
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setPadding(dp(8), 0, 0, 0)
+            })
+            container.addView(head)
+            if (xi.isNotEmpty()) {
+                container.addView(listHeading("Playing XI (${xi.size})"))
+                for (player in xi) {
+                    container.addView(xiListRow(player, footballFallback))
+                }
+            }
+            if (bench.isNotEmpty()) {
+                container.addView(listHeading(if (xi.isNotEmpty()) "Bench (${bench.size})" else "Full Squad (${bench.size})"))
+                for (player in bench) {
+                    container.addView(xiListRow(player, footballFallback))
+                }
+            }
+        }
+        return container
+    }
+
+    private fun listHeading(text: String): View {
+        return TextView(activity).apply {
+            this.text = text.uppercase(Locale.US)
+            textSize = 10f
+            setTextColor(ContextCompat.getColor(context, R.color.primary))
+            setPadding(0, dp(8), 0, dp(2))
+        }
+    }
+
+    private fun xiListRow(player: PlayingXiPlayer, footballFallback: Boolean): View {
+        // The list view shows the full role text for football rows
+        // (site rule); cricket rows show the short roleLabel() form.
+        val chipText = if (footballFallback) {
+            player.role
+        } else {
+            PitchLineup.roleLabel(player.role).ifBlank { player.role }
+        }
+        return benchRow(player, showRoleChip = true, roleChipText = chipText)
+    }
+
+    // ---- innings scorecard ----
+
+    private fun renderInnings() {
+        val m = match ?: return
+        val data = detailData
+        val card = root.findViewById<View>(R.id.detailInningsCard)
+        if (!m.isCricket) {
+            card.visibility = View.GONE
+            return
+        }
+        val innings = m.innings
+        if (innings.isEmpty()) {
+            // Completed with a result but no innings: the result card
+            // (ManualScoreCard), lowercase "won" as on the site.
+            if (m.effectiveStatus == "completed") {
+                val resultRaw = data?.matchJson?.optString("match_result", "").orEmpty()
+                val resultText = when (resultRaw) {
+                    "team_a_won" -> "${m.teamA.name} won"
+                    "team_b_won" -> "${m.teamB.name} won"
+                    "tied" -> "Match Tied"
+                    "draw" -> "Match Drawn"
+                    "no_result" -> "No Result"
+                    else -> if (resultRaw.isNotBlank()) "Completed" else null
+                }
+                if (resultText != null) {
+                    card.visibility = View.VISIBLE
+                    root.findViewById<View>(R.id.detailInningsDayBadge).visibility = View.GONE
+                    root.findViewById<View>(R.id.detailInningsStatusBadge).visibility = View.GONE
+                    root.findViewById<View>(R.id.detailTestDayInfo).visibility = View.GONE
+                    root.findViewById<LinearLayout>(R.id.detailInningsRows).removeAllViews()
+                    val resultView = root.findViewById<TextView>(R.id.detailResultCardText)
+                    resultView.visibility = View.VISIBLE
+                    resultView.text = "🏆 $resultText"
+                    return
+                }
+            }
+            card.visibility = View.GONE
+            return
+        }
+        card.visibility = View.VISIBLE
+        root.findViewById<TextView>(R.id.detailResultCardText).visibility = View.GONE
+        val fmt = m.matchFormat.lowercase()
+        val isTest = fmt == "test"
+        val dayBadge = root.findViewById<TextView>(R.id.detailInningsDayBadge)
+        if (isTest && (data?.testDay ?: m.testDay) != null) {
+            dayBadge.visibility = View.VISIBLE
+            dayBadge.text = "Day ${data?.testDay ?: m.testDay}"
+            dayBadge.background = roundedBg(COLOR_SURFACE_CONTAINER_HIGH, 999f, COLOR_OUTLINE_VARIANT, dp(1))
+            dayBadge.setTextColor(Color.parseColor("#F1F5F9"))
+        } else {
+            dayBadge.visibility = View.GONE
+        }
+        val statusBadge = root.findViewById<TextView>(R.id.detailInningsStatusBadge)
+        val hasCurrent = innings.any { it.isCurrent }
+        when {
+            isTest && m.isStumps && m.effectiveStatus == "live" -> {
+                statusBadge.visibility = View.VISIBLE
+                statusBadge.text = "STUMPS"
+                statusBadge.background = roundedBg(Color.parseColor("#78350F"), 999f)
+                statusBadge.setTextColor(Color.parseColor("#FBBF24"))
+            }
+            (m.effectiveStatus == "live" || hasCurrent) && !m.isStumps -> {
+                statusBadge.visibility = View.VISIBLE
+                statusBadge.text = "● LIVE"
+                statusBadge.background = roundedBg(Color.parseColor("#DC2626"), 999f)
+                statusBadge.setTextColor(Color.WHITE)
+            }
+            m.effectiveStatus == "completed" && !hasCurrent -> {
+                statusBadge.visibility = View.VISIBLE
+                statusBadge.text = "COMPLETED"
+                statusBadge.background = roundedBg(Color.parseColor("#334155"), 999f)
+                statusBadge.setTextColor(Color.WHITE)
+            }
+            else -> statusBadge.visibility = View.GONE
+        }
+        // Test day info (Next Day Starts / Stumps at / Day Start).
+        val infoView = root.findViewById<TextView>(R.id.detailTestDayInfo)
+        if (isTest && m.effectiveStatus == "live") {
+            val parts = ArrayList<String>()
+            if (m.isStumps && !data?.nextDayStart.isNullOrBlank()) {
+                parts.add("Next Day Starts: ${formatDayTime(data?.nextDayStart)}")
+            }
+            if (!m.isStumps && !data?.stumpsTime.isNullOrBlank()) {
+                parts.add("Stumps at: ${formatDayTime(data?.stumpsTime)}")
+            }
+            if (!data?.dayStartTime.isNullOrBlank()) {
+                parts.add("Day Start: ${data?.dayStartTime}")
+            }
+            if (parts.isNotEmpty()) {
+                infoView.visibility = View.VISIBLE
+                infoView.text = parts.joinToString("   •   ")
+            } else {
+                infoView.visibility = View.GONE
+            }
+        } else {
+            infoView.visibility = View.GONE
+        }
+        val rows = root.findViewById<LinearLayout>(R.id.detailInningsRows)
+        rows.removeAllViews()
+        for (inn in innings) {
+            rows.addView(inningsRow(inn))
+        }
+    }
+
+    private fun formatDayTime(value: String?): String {
+        if (value.isNullOrBlank()) return ""
+        return try {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+            val date = fmt.parse(value) ?: return value
+            val out = java.text.SimpleDateFormat("h:mm a", Locale.US)
+            out.format(date)
+        } catch (_: Exception) {
+            value
+        }
+    }
+
+    private fun inningsRow(inn: FeedInnings): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundedBg(
+                if (inn.isCurrent) Color.parseColor("#1AFF7A2F") else Color.parseColor("#0FFFFFFF"),
+                dp(8).toFloat(),
+                if (inn.isCurrent) Color.parseColor("#FF7A2F") else null,
+                dp(1)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        val ordinal = when (inn.inningsNumber) {
+            1 -> "1st"
+            2 -> "2nd"
+            3 -> "3rd"
+            4 -> "4th"
+            else -> "${inn.inningsNumber}th"
+        }
+        row.addView(TextView(activity).apply {
+            text = ordinal
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        val logo = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+        }
+        ImageLoader.load(inn.battingTeam.logoUrl, logo, null, "", 64)
+        row.addView(logo)
+        val left = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        left.addView(TextView(activity).apply {
+            text = inn.battingTeam.shortName.ifBlank { inn.battingTeam.name }
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+        })
+        if (inn.isCurrent) {
+            left.addView(miniBadge("BATTING", "#16A34A"))
+        }
+        if (inn.declared) {
+            left.addView(miniBadge("DEC", "#475569"))
+        }
+        row.addView(left)
+        if (inn.extras > 0) {
+            row.addView(TextView(activity).apply {
+                text = "Extras: ${inn.extras}"
+                textSize = 10f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = roundedBg(Color.parseColor("#0FFFFFFF"), dp(4).toFloat())
+            })
+        }
+        val scoreTxt = "${inn.runs}${if (inn.wickets == 10) "" else "/${inn.wickets}"}${if (inn.declared) "d" else ""}"
+        row.addView(TextView(activity).apply {
+            text = scoreTxt
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(
+                if (inn.isCurrent) ContextCompat.getColor(context, R.color.primary)
+                else Color.parseColor("#F1F5F9")
+            )
+            setPadding(dp(8), 0, 0, 0)
+        })
+        row.addView(TextView(activity).apply {
+            text = "(${inn.oversFormatted ?: "0.0"} ov)"
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(4), 0, 0, 0)
+        })
+        return row
+    }
+
+    private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
+}
+
+/**
+ * Jersey chip, drawn from the SVG paths in pitch_jersey_svg()
+ * (viewport 52x56): sleeves, body, collar and the number.
+ * No drawable resources are involved, so team colours are exact.
+ */
+private class JerseyView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    private var primaryColor: Int = Color.parseColor("#1e3a8a")
+    private var secondaryColor: Int = Color.WHITE
+    var number: String = ""
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    fun setColors(primaryHex: String, secondaryHex: String) {
+        primaryColor = parseJerseyColor(primaryHex, Color.parseColor("#1e3a8a"))
+        secondaryColor = parseJerseyColor(secondaryHex, Color.WHITE)
+        invalidate()
+    }
+
+    private fun parseJerseyColor(hex: String, fallback: Int): Int {
+        return try {
+            Color.parseColor(hex)
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val scale = minOf(width / 52f, height / 56f)
+        val dx = (width - 52f * scale) / 2f
+        val dy = (height - 56f * scale) / 2f
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.scale(scale, scale)
+        fillPaint.color = primaryColor
+        strokePaint.color = secondaryColor
+        strokePaint.strokeWidth = 1.2f
+        // Sleeves.
+        canvas.drawPath(Path().apply {
+            moveTo(0f, 12f); lineTo(6f, 8f); lineTo(16f, 16f); lineTo(14f, 26f); lineTo(4f, 24f); close()
+        }, fillPaint)
+        canvas.drawPath(Path().apply {
+            moveTo(0f, 12f); lineTo(6f, 8f); lineTo(16f, 16f); lineTo(14f, 26f); lineTo(4f, 24f); close()
+        }, strokePaint)
+        canvas.drawPath(Path().apply {
+            moveTo(52f, 12f); lineTo(46f, 8f); lineTo(36f, 16f); lineTo(38f, 26f); lineTo(48f, 24f); close()
+        }, fillPaint)
+        canvas.drawPath(Path().apply {
+            moveTo(52f, 12f); lineTo(46f, 8f); lineTo(36f, 16f); lineTo(38f, 26f); lineTo(48f, 24f); close()
+        }, strokePaint)
+        // Body.
+        val body = Path().apply {
+            moveTo(16f, 4f)
+            cubicTo(18f, 1f, 22f, 0f, 26f, 0f)
+            cubicTo(30f, 0f, 34f, 1f, 36f, 4f)
+            lineTo(46f, 8f); lineTo(36f, 16f); lineTo(36f, 54f); lineTo(16f, 54f)
+            lineTo(16f, 16f); lineTo(6f, 8f); close()
+        }
+        canvas.drawPath(body, fillPaint)
+        canvas.drawPath(body, strokePaint)
+        // Collar + sleeve seams.
+        strokePaint.strokeWidth = 1.5f
+        canvas.drawPath(Path().apply {
+            moveTo(19f, 3f); quadTo(26f, 8f, 33f, 3f)
+        }, strokePaint)
+        strokePaint.strokeWidth = 1f
+        strokePaint.alpha = 153
+        canvas.drawLine(5f, 17f, 14f, 22f, strokePaint)
+        canvas.drawLine(47f, 17f, 38f, 22f, strokePaint)
+        strokePaint.alpha = 255
+        // Number.
+        if (number.isNotBlank()) {
+            textPaint.color = secondaryColor
+            textPaint.textSize = 15f
+            val y = 38f - (textPaint.descent() + textPaint.ascent()) / 2f
+            canvas.drawText(number, 26f, y, textPaint)
+        }
+        canvas.restore()
+    }
+}
+
+/**
+ * Pitch line markings, ported from the SVG overlay in pitch_render()
+ * (viewBox 0 0 100 200, stretched to the view bounds): outer rect,
+ * halfway line, centre circle + spot, both boxes, six-yard boxes,
+ * penalty spots and goals.
+ */
+private class PitchMarkingsView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.parseColor("#40FFFFFF")
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#59FFFFFF")
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val sx = width / 100f
+        val sy = height / 200f
+        fun x(v: Float) = v * sx
+        fun y(v: Float) = v * sy
+        strokePaint.strokeWidth = maxOf(1f, width * 0.005f)
+        // Outer rect + halfway line.
+        canvas.drawRect(x(3f), y(2f), x(97f), y(198f), strokePaint)
+        canvas.drawLine(x(3f), y(100f), x(97f), y(100f), strokePaint)
+        // Centre circle + spot.
+        val radius = 13f * sx
+        canvas.drawCircle(x(50f), y(100f), radius, strokePaint)
+        canvas.drawCircle(x(50f), y(100f), 1.2f * sx, fillPaint)
+        // Top box, six-yard box, spot, goal.
+        canvas.drawRect(x(20f), y(2f), x(80f), y(24f), strokePaint)
+        canvas.drawRect(x(35f), y(2f), x(65f), y(12f), strokePaint)
+        canvas.drawCircle(x(50f), y(9f), 1f * sx, fillPaint)
+        canvas.drawRect(x(40f), y(0f), x(60f), y(3f), strokePaint)
+        // Bottom box, six-yard box, spot, goal.
+        canvas.drawRect(x(20f), y(176f), x(80f), y(198f), strokePaint)
+        canvas.drawRect(x(35f), y(188f), x(65f), y(198f), strokePaint)
+        canvas.drawCircle(x(50f), y(191f), 1f * sx, fillPaint)
+        canvas.drawRect(x(40f), y(197f), x(60f), y(200f), strokePaint)
+        // Mowing stripes (site's repeating gradient), subtle.
+        val stripePaint = Paint().apply { color = Color.parseColor("#0A000000") }
+        var top = 0f
+        var on = true
+        while (top < height) {
+            if (on) canvas.drawRect(0f, top, width.toFloat(), minOf(top + 28f, height.toFloat()), stripePaint)
+            top += 56f
+            on = !on
+        }
+    }
+}
