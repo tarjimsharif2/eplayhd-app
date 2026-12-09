@@ -357,6 +357,10 @@ class MainActivity : AppCompatActivity() {
         val adapter = HomeAdapter(
             onOpenUrl = { url -> openHomeUrl(url) },
             onOpenExternal = { url -> openExternalUrl(url) },
+            // Match taps play directly in the native player
+            // (v1.0.7); the match info shows below the video, and
+            // the player falls back to the WebView exactly as
+            // before when no server can play natively.
             onPlay = { kind, slug, title, webUrl ->
                 streamPlayerLauncher.launch(
                     StreamPlayerActivity.newIntent(this, kind, slug, title, webUrl)
