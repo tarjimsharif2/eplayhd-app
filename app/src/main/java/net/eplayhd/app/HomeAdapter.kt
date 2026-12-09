@@ -457,9 +457,10 @@ class HomeAdapter(
     internal fun openMatch(match: FeedMatch) {
         // Site link rule: page_type "page" opens the match page; otherwise
         // a match_link opens externally; otherwise the match page.
-        // Native player (v1.0.7): playable matches open in
-        // StreamPlayerActivity; it falls back to the WebView itself
-        // when no server can play natively.
+        // Native player (v1.0.7): playable matches play directly in
+        // StreamPlayerActivity with the match info below the video;
+        // it falls back to the WebView itself when no server can
+        // play natively.
         if (match.pageType == "page" || match.matchLink.isBlank()) {
             val slug = match.slug.ifBlank { match.id }
             if (slug.isNotBlank()) {
