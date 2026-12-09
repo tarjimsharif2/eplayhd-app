@@ -67,10 +67,14 @@ import java.net.URLEncoder
  * video, like the website; in fullscreen / landscape only the
  * player shows. Playback itself is unchanged.
  * Server chips switch servers without leaving. On a player error
- * the next attempt is tried, then the next server, then an error
- * state with Retry + "Open in web view". When no server can play
- * natively at all, the activity finishes immediately with the
- * WebView fallback result so the tap degrades exactly to the old
+ * the next attempt is tried, then the next server, then a clean
+ * error state with Retry (controls hidden). When no server can
+ * play natively at all for a match, the website's empty state
+ * (centered 📺 + one line, no buttons, no controls) shows in the
+ * player area while the match info below still loads; a discreet
+ * "Open in web view" link at the bottom of the detail content is
+ * the fallback. Other kinds finish immediately with the WebView
+ * fallback result so the tap degrades exactly to the old
  * behaviour. An old feed (no 'direct' field) therefore never
  * crashes and never plays a proxy URL — it falls back.
  *
@@ -125,6 +129,13 @@ class StreamPlayerActivity : AppCompatActivity() {
     private lateinit var loadingText: TextView
     private lateinit var errorView: View
     private lateinit var errorText: TextView
+    private lateinit var emptyView: View
+
+    /** While the empty/error state shows in the player area, the
+     * overlaid controls stay hidden: the state must never sit on
+     * top of visible controls (the unprofessional overlap Sharif
+     * reported). Cleared by hideError() when playback starts. */
+    private var stateSuppressesControls = false
     private lateinit var chipsRow: LinearLayout
     private lateinit var playPauseButton: ImageButton
     private lateinit var unlockButton: ImageButton
@@ -224,6 +235,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         loadingText = findViewById(R.id.streamLoadingText)
         errorView = findViewById(R.id.streamErrorView)
         errorText = findViewById(R.id.streamErrorText)
+        emptyView = findViewById(R.id.streamEmptyView)
         chipsRow = findViewById(R.id.streamServerChips)
         playPauseButton = findViewById(R.id.streamPlayPauseButton)
         unlockButton = findViewById(R.id.streamUnlockButton)
@@ -278,7 +290,6 @@ class StreamPlayerActivity : AppCompatActivity() {
         })
 
         findViewById<Button>(R.id.streamRetryButton).setOnClickListener { reloadCurrent() }
-        findViewById<Button>(R.id.streamWebViewButton).setOnClickListener { finishWithFallback() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -371,7 +382,7 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     private fun showControls() {
-        if (locked) return
+        if (locked || stateSuppressesControls) return
         controlsOverlay.visibility = View.VISIBLE
         scheduleHideControls()
     }
@@ -674,18 +685,14 @@ class StreamPlayerActivity : AppCompatActivity() {
         if (startIndex < 0) {
             // Nothing can play natively (cookie/DRM rows, invalid
             // rows, or an old feed). For matches, stay on the player
-            // page: the empty state shows in the player area, the
-            // match info below still loads, and "Open in web view"
-            // in the error state is the fallback (same result, same
-            // MainActivity handling as before). Other kinds degrade
-            // to the website player immediately, as before.
+            // page: the website's clean empty state shows in the
+            // player area (centered 📺 + one line, no buttons, no
+            // controls) and the match info below still loads. The
+            // discreet "Open in web view" link sits at the bottom of
+            // the detail content. Other kinds degrade to the website
+            // player immediately, as before.
             if (kind == "match" && detailSection != null) {
-                showLoadingGone()
-                showError(
-                    "No streaming servers available. You can still read the match info below, or open it in the web view.",
-                    showRetry = true
-                )
-                statusText.text = "No streaming servers available"
+                showEmptyState()
                 return
             }
             finishWithFallback()
@@ -880,7 +887,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         } else {
             showLoadingGone()
             showError(
-                "No server could play this stream. Try again, or open it in the web view.",
+                "No server could play this stream. Try again.",
                 showRetry = true
             )
             statusText.text = "No playable server"
@@ -921,15 +928,41 @@ class StreamPlayerActivity : AppCompatActivity() {
         loadingView.visibility = View.GONE
     }
 
+    /**
+     * No-server empty state: exactly the website's player-wrap block
+     * (centered 📺 + one line). No buttons, no controls: the overlay
+     * is hidden and stays hidden while this shows. The single
+     * discreet "Open in web view" affordance lives at the bottom of
+     * the detail content below, never on the player.
+     */
+    private fun showEmptyState() {
+        hideError()
+        showLoadingGone()
+        hideControls()
+        stateSuppressesControls = true
+        emptyView.visibility = View.VISIBLE
+    }
+
+    /**
+     * Genuine playback failure (feed/network/decode): message + Retry
+     * only, rendered cleanly inside the player area with the control
+     * overlay hidden — never overlaid on visible controls.
+     */
     private fun showError(message: String, showRetry: Boolean) {
+        hideError()
+        hideControls()
+        stateSuppressesControls = true
         errorText.text = message
         findViewById<Button>(R.id.streamRetryButton).visibility =
             if (showRetry) View.VISIBLE else View.GONE
         errorView.visibility = View.VISIBLE
     }
 
+    /** Clears both player-area states and re-enables the controls. */
     private fun hideError() {
         errorView.visibility = View.GONE
+        emptyView.visibility = View.GONE
+        stateSuppressesControls = false
     }
 
     // ---- fullscreen / sizing ----
