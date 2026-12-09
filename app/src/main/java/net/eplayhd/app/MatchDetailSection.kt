@@ -131,6 +131,14 @@ class MatchDetailSection(
         root.findViewById<Button>(R.id.detailRetryButton).setOnClickListener { loadAll() }
         root.findViewById<Button>(R.id.detailHomeButton).setOnClickListener { callbacks.onClose() }
 
+        // Discreet escape hatch at the bottom of the detail content:
+        // the ONE "Open in web view" affordance. It lives inside
+        // detailContent, so it never shows on 404/error states.
+        root.findViewById<TextView>(R.id.detailOpenWebViewButton).apply {
+            visibility = if (webUrl.isNotBlank()) View.VISIBLE else View.GONE
+            setOnClickListener { finishWithFallback() }
+        }
+
         // Card backgrounds (Stitch surface + outline), as the home card.
         val cardBg = roundedBg(
             COLOR_SURFACE_CONTAINER, dp(16).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
@@ -240,7 +248,6 @@ class MatchDetailSection(
                     }
                 }
                 root.findViewById<View>(R.id.detailServerScroll).visibility = View.GONE
-                root.findViewById<TextView>(R.id.detailNoServersText).visibility = View.GONE
             }
         }
     }
@@ -802,30 +809,37 @@ class MatchDetailSection(
 
     // ---- servers / player area ----
 
+    /**
+     * Server selector, mirroring the website's render_server_selector:
+     * it returns NOTHING when the servers list is empty. The whole
+     * SELECT FEED card hides in that case — the "No streaming servers
+     * available" message lives only in the player area above, exactly
+     * once on the screen. The card stays visible while loading, and
+     * when a default-iframe chip exists.
+     */
     private fun renderServers() {
+        val playerCard = root.findViewById<View>(R.id.detailPlayerCard)
         val chipsRow = root.findViewById<LinearLayout>(R.id.detailServerChips)
         val countText = root.findViewById<TextView>(R.id.detailServerCount)
         val loadingText = root.findViewById<TextView>(R.id.detailServersLoadingText)
-        val noServersText = root.findViewById<TextView>(R.id.detailNoServersText)
         val scroll = root.findViewById<View>(R.id.detailServerScroll)
 
         chipsRow.removeAllViews()
         if (!serversLoaded) {
+            playerCard.visibility = View.VISIBLE
             loadingText.visibility = View.VISIBLE
-            noServersText.visibility = View.GONE
             scroll.visibility = View.VISIBLE
             countText.text = ""
             return
         }
         loadingText.visibility = View.GONE
         if (servers.isEmpty() && defaultIframe == null) {
-            scroll.visibility = View.GONE
-            noServersText.visibility = View.VISIBLE
+            playerCard.visibility = View.GONE
             countText.text = ""
             return
         }
+        playerCard.visibility = View.VISIBLE
         scroll.visibility = View.VISIBLE
-        noServersText.visibility = View.GONE
         countText.text = if (servers.isNotEmpty()) {
             "${servers.size} Streams Available"
         } else {
