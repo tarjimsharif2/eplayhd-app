@@ -62,6 +62,10 @@ import java.net.URLEncoder
  * SAME overlay stays available over the fullscreen video, and the
  * aspect ratio cycles fit / fill / zoom.
  *
+ * In portrait, match taps show the match info (header, servers,
+ * football tabs / cricket scorecard, points table) BELOW the
+ * video, like the website; in fullscreen / landscape only the
+ * player shows. Playback itself is unchanged.
  * Server chips switch servers without leaving. On a player error
  * the next attempt is tried, then the next server, then an error
  * state with Retry + "Open in web view". When no server can play
@@ -84,12 +88,32 @@ class StreamPlayerActivity : AppCompatActivity() {
         const val EXTRA_WEB_URL = "web_url"
         const val EXTRA_FALLBACK = "fallback"
 
+        /**
+         * Optional preferred server id (below-player server
+         * selector): when the server can play natively it is tried
+         * first, then the feed order. Absent or blank means today's
+         * behaviour unchanged.
+         */
+        const val EXTRA_SERVER_ID = "stream_server_id"
+
         fun newIntent(context: Context, kind: String, slug: String, title: String, webUrl: String): Intent =
             Intent(context, StreamPlayerActivity::class.java).apply {
                 putExtra(EXTRA_KIND, kind)
                 putExtra(EXTRA_SLUG, slug)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_WEB_URL, webUrl)
+            }
+
+        fun newIntentWithServer(
+            context: Context,
+            kind: String,
+            slug: String,
+            title: String,
+            webUrl: String,
+            serverId: String
+        ): Intent =
+            newIntent(context, kind, slug, title, webUrl).apply {
+                putExtra(EXTRA_SERVER_ID, serverId)
             }
     }
 
@@ -108,12 +132,16 @@ class StreamPlayerActivity : AppCompatActivity() {
     private lateinit var positionText: TextView
     private lateinit var durationText: TextView
     private lateinit var muteButton: ImageButton
+    private lateinit var detailContainer: FrameLayout
+    private var detailSection: MatchDetailSection? = null
+    private var inPip: Boolean = false
 
     private var player: ExoPlayer? = null
     private var kind: String = "match"
     private var slug: String = ""
     private var webUrl: String = ""
     private var streamTitle: String = "Live Stream"
+    private var preferredServerId: String = ""
 
     private var servers: List<FeedServerInfo> = emptyList()
     private var serversLoaded: Boolean = false
@@ -185,6 +213,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         slug = intent.getStringExtra(EXTRA_SLUG).orEmpty()
         webUrl = intent.getStringExtra(EXTRA_WEB_URL).orEmpty()
         streamTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Live Stream" }
+        preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID).orEmpty()
 
         playerView = findViewById(R.id.streamPlayerView)
         playerView.useController = false
@@ -202,6 +231,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         positionText = findViewById(R.id.streamPositionText)
         durationText = findViewById(R.id.streamDurationText)
         muteButton = findViewById(R.id.streamMuteButton)
+        detailContainer = findViewById(R.id.streamDetailContainer)
 
         findViewById<TextView>(R.id.streamTitleText).text = streamTitle
         styleIconButton(findViewById(R.id.streamBackButton))
@@ -269,6 +299,64 @@ class StreamPlayerActivity : AppCompatActivity() {
         showLoading("Loading…")
         statusText.text = "Finding servers…"
         fetchServers()
+        setupDetailSection()
+    }
+
+    // ---- match info below the video (match kind, portrait) ----
+
+    /** Match info below the video (match kind only). The section
+     * fetches match.php / poll.php itself through the same guarded
+     * path as the home feed; the player and the info load
+     * independently, so an upcoming match with no servers still
+     * shows its header, countdown and tabs below the player area.
+     * Rotation never refetches: the section instance (and its
+     * data) survives configuration changes. */
+    private fun setupDetailSection() {
+        if (kind != "match") return
+        val sectionView = layoutInflater.inflate(R.layout.view_player_detail, detailContainer, false)
+        detailContainer.addView(sectionView)
+        val section = MatchDetailSection(this, sectionView, object : MatchDetailSection.Callbacks {
+            override fun onServerSelected(serverId: String) = switchServerById(serverId)
+            override fun onOpenInWebView(url: String) = finishWithFallbackUrl(url)
+            override fun onClose() = finish()
+        })
+        detailSection = section
+        section.start(slug, webUrl)
+        updateDetailVisibility()
+    }
+
+    /** The info section shows only for matches, in portrait, while
+     * not fullscreen and not in picture-in-picture. */
+    private fun updateDetailVisibility() {
+        val show = kind == "match" && detailSection != null && !isFullscreen && !inPip &&
+            resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        detailContainer.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** Below-player server chip tap: switch playback to that server
+     * when it can play natively, mirroring the overlay chips (the
+     * preferred-first ordering in onServersLoaded is unchanged for
+     * the initial launch). A server that needs the website player
+     * is left alone with a toast. */
+    private fun switchServerById(serverId: String) {
+        val index = servers.indexOfFirst { it.id == serverId }
+        if (index < 0) return
+        if (!StreamResolver.isNativeCapable(servers[index])) {
+            Toast.makeText(this, "“${servers[index].name}” needs the website player.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        switchServer(index)
+    }
+
+    /** Finish with the WebView fallback result for [url] (points
+     * table jump / default-iframe chip from the info section). */
+    private fun finishWithFallbackUrl(url: String) {
+        val result = Intent().apply {
+            putExtra(EXTRA_FALLBACK, true)
+            putExtra(EXTRA_WEB_URL, url)
+        }
+        setResult(RESULT_OK, result)
+        finish()
     }
 
     // ---- overlaid controls ----
@@ -360,6 +448,8 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        updateDetailVisibility()
         if (isInPictureInPictureMode) {
             hideControls()
             unlockButton.visibility = View.GONE
@@ -453,9 +543,11 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     private fun reloadCurrent() {
-        if (!serversLoaded) {
+        // With no current server (nothing playable yet) Retry
+        // refetches the server list instead of doing nothing.
+        if (!serversLoaded || currentServerIndex < 0) {
             fetchServers()
-        } else if (currentServerIndex >= 0) {
+        } else {
             switchServer(currentServerIndex)
         }
         scheduleHideControls()
@@ -564,13 +656,38 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     private fun onServersLoaded() {
         buildChips()
-        // Active server first when it can play natively; otherwise
-        // the first native-capable server in the returned order.
-        var startIndex = servers.indexOfFirst { it.id == activeServerId && StreamResolver.isNativeCapable(it) }
+        // Preferred server first (match detail chip choice) when it
+        // can play natively; then the active server; otherwise the
+        // first native-capable server in the returned order.
+        var startIndex = -1
+        if (preferredServerId.isNotBlank()) {
+            startIndex = servers.indexOfFirst {
+                it.id == preferredServerId && StreamResolver.isNativeCapable(it)
+            }
+        }
+        if (startIndex < 0) {
+            startIndex = servers.indexOfFirst {
+                it.id == activeServerId && StreamResolver.isNativeCapable(it)
+            }
+        }
         if (startIndex < 0) startIndex = servers.indexOfFirst { StreamResolver.isNativeCapable(it) }
         if (startIndex < 0) {
             // Nothing can play natively (cookie/DRM rows, invalid
-            // rows, or an old feed): degrade to the website player.
+            // rows, or an old feed). For matches, stay on the player
+            // page: the empty state shows in the player area, the
+            // match info below still loads, and "Open in web view"
+            // in the error state is the fallback (same result, same
+            // MainActivity handling as before). Other kinds degrade
+            // to the website player immediately, as before.
+            if (kind == "match" && detailSection != null) {
+                showLoadingGone()
+                showError(
+                    "No streaming servers available. You can still read the match info below, or open it in the web view.",
+                    showRetry = true
+                )
+                statusText.text = "No streaming servers available"
+                return
+            }
             finishWithFallback()
             return
         }
@@ -620,6 +737,8 @@ class StreamPlayerActivity : AppCompatActivity() {
                 }
             }
         }
+        val currentId = servers.getOrNull(currentServerIndex)?.id.orEmpty()
+        if (currentId.isNotBlank()) detailSection?.onPlayerServerChanged(currentId)
     }
 
     private fun switchServer(index: Int) {
@@ -832,7 +951,10 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
         // The overlaid controls (chips included) stay exactly where
         // they are: the container grows to fullscreen around them.
+        // The info section below hides in fullscreen and returns
+        // (with its data, no refetch) in portrait.
         resizePlayer()
+        updateDetailVisibility()
         if (!locked) showControls()
     }
 
@@ -855,6 +977,7 @@ class StreamPlayerActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         resizePlayer()
+        updateDetailVisibility()
     }
 
     private fun dp(value: Int): Int =
@@ -862,6 +985,7 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        detailSection?.onPause()
         // Entering picture-in-picture fires onPause too: keep playing.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) return
         pausedFromBackground = player?.isPlaying == true
@@ -870,6 +994,7 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        detailSection?.onResume()
         if (pausedFromBackground) {
             player?.play()
             pausedFromBackground = false
@@ -878,6 +1003,8 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        detailSection?.onDestroy()
+        detailSection = null
         generation++
         mainHandler.removeCallbacks(hideControlsRunnable)
         mainHandler.removeCallbacks(progressRunnable)
