@@ -4,11 +4,16 @@
      server chips, icon row, centre controls, share and progress all
      stay available over the fullscreen video. In portrait the same
      overlay covers the 16:9 video area at the top. -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Portrait: video on top, match info below (StreamPlayerActivity
+     inflates view_player_detail into streamDetailContainer for
+     kind=match only). In fullscreen/landscape the info section is
+     hidden and the player container fills the screen. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black">
+    android:background="@android:color/black"
+    android:orientation="vertical">
 
     <FrameLayout
         android:id="@+id/streamPlayerContainer"
@@ -345,4 +350,14 @@
 
     </FrameLayout>
 
-</FrameLayout>
+    <!-- Match info section (below the video). Inflated only for
+         kind=match; hidden in fullscreen / landscape / PiP. -->
+    <FrameLayout
+        android:id="@+id/streamDetailContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/background"
+        android:visibility="gone" />
+
+</LinearLayout>
