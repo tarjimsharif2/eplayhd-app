@@ -151,6 +151,8 @@
                                     android:id="@+id/detailTournamentName"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
+                                    android:layout_marginStart="56dp"
+                                    android:layout_marginEnd="56dp"
                                     android:breakStrategy="simple"
                                     android:gravity="center"
                                     android:maxLines="2"
@@ -162,7 +164,9 @@
                                     android:id="@+id/detailSeasonRow"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
+                                    android:layout_marginStart="56dp"
                                     android:layout_marginTop="6dp"
+                                    android:layout_marginEnd="56dp"
                                     android:gravity="center_vertical"
                                     android:orientation="horizontal"
                                     android:visibility="gone">
@@ -191,11 +195,14 @@
                                         android:background="@color/outline" />
                                 </LinearLayout>
 
-                        <!-- Sport pill + lineup badge row. -->
+                        <!-- Sport pill + lineup badge row. The end margin
+                             reserves the overlaid logo tile's width so
+                             a long badge row never runs underneath it. -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"
+                            android:layout_marginEnd="56dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
@@ -695,17 +702,6 @@
                         </HorizontalScrollView>
 
                         <TextView
-                            android:id="@+id/detailNoServersText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:gravity="center"
-                            android:text="No streaming servers available"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
-
-                        <TextView
                             android:id="@+id/detailServersLoadingText"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -1060,6 +1056,27 @@
                             android:textStyle="bold"
                             android:visibility="gone" />
                     </LinearLayout>
+
+                    <!-- Discreet escape hatch: the ONE "Open in web
+                         view" affordance on the screen, below all
+                         info content. It lives inside detailContent,
+                         so it never shows on 404/error states. -->
+                    <TextView
+                        android:id="@+id/detailOpenWebViewButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="28dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingStart="16dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="10dp"
+                        android:text="Open in web view"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
