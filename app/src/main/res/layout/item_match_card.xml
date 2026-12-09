@@ -40,6 +40,8 @@
                     android:id="@+id/tournamentName"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="56dp"
+                    android:layout_marginEnd="56dp"
                     android:breakStrategy="simple"
                     android:gravity="center"
                     android:letterSpacing="0.01"
@@ -51,12 +53,16 @@
                 <!-- Season line: centered orange text with a thin rule
                      on each side. The match number joins this line
                      ("2026-27 • Match #12"); hidden when both are
-                     absent. No separate row for the number. -->
+                     absent. No separate row for the number. The side
+                     margins reserve the overlaid logo tile's width
+                     so the line never runs underneath it. -->
                 <LinearLayout
                     android:id="@+id/seasonRow"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="56dp"
                     android:layout_marginTop="6dp"
+                    android:layout_marginEnd="56dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:visibility="gone">
