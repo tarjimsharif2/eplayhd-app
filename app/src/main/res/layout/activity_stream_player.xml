@@ -338,13 +338,39 @@
                 android:text="Retry"
                 android:textAllCaps="false" />
 
-            <Button
-                android:id="@+id/streamWebViewButton"
+        </LinearLayout>
+
+        <!-- No-server empty state: EXACTLY the website's player-wrap
+             block (pages/match.php) — centered 📺 + one line of text,
+             nothing else. Shown only when no server can play
+             natively; the control overlay stays hidden underneath,
+             and the message appears exactly once on the screen (the
+             SELECT FEED section below hides when empty). -->
+        <LinearLayout
+            android:id="@+id/streamEmptyView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/black"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Open in web view"
-                android:textAllCaps="false" />
+                android:gravity="center"
+                android:text="📺"
+                android:textColor="@color/text_secondary"
+                android:textSize="36sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:text="No streaming servers available"
+                android:textColor="@color/text_secondary"
+                android:textSize="15sp" />
 
         </LinearLayout>
 
