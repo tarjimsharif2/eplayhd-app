@@ -473,9 +473,8 @@ class MatchDetailSection(
         val logoVisible = tourn != null && !tourn.logoUrl.isNullOrBlank()
         root.findViewById<View>(R.id.detailTournLogoWrap).visibility =
             if (logoVisible) View.VISIBLE else View.GONE
-        root.findViewById<View>(R.id.detailHeaderColumn).setPadding(
-            0, 0, if (logoVisible) dp(56) else 0, 0
-        )
+        // No end padding: the logo tile is in-flow at the left of the
+        // title row now (website structure), not overlaid top-right.
         if (logoVisible) {
             root.findViewById<View>(R.id.detailTournLogoWrap).background = roundedBg(
                 logoTileBg(tourn!!.logoBackgroundColor, Color.parseColor("#1E293B")),
@@ -523,6 +522,13 @@ class MatchDetailSection(
         } else {
             dayBadge.visibility = View.GONE
         }
+
+        // Badges row shows only when at least one badge shows; the row
+        // itself is in-flow below the title row.
+        root.findViewById<View>(R.id.detailBadgesRow).visibility =
+            if (root.findViewById<View>(R.id.detailLineupBadge).visibility == View.VISIBLE ||
+                dayBadge.visibility == View.VISIBLE
+            ) View.VISIBLE else View.GONE
 
         root.findViewById<View>(R.id.detailLogoWrapA).background = roundedBg(
             logoTileBg(m.teamA.logoBackgroundColor, Color.parseColor("#1E293B")),
@@ -697,6 +703,7 @@ class MatchDetailSection(
             val sb = SpannableStringBuilder()
             val muted = ContextCompat.getColor(ctx, R.color.text_secondary)
             if (dateLabel.isNotBlank()) {
+                sb.append("📅 ")
                 val start = sb.length
                 sb.append(dateLabel)
                 sb.setSpan(ForegroundColorSpan(primary), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -708,6 +715,7 @@ class MatchDetailSection(
                     sb.append(" • ")
                     sb.setSpan(ForegroundColorSpan(muted), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+                sb.append("🕐 ")
                 val start = sb.length
                 sb.append(timePart)
                 sb.setSpan(ForegroundColorSpan(muted), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
