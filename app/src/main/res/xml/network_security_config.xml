@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.0.9 hardening: the app trusts system certificate authorities
-     ONLY. A user-installed CA (the way HttpCanary-style capture
-     apps intercept HTTPS) can never validate the app's own
-     connections. Cleartext HTTP stays forbidden, as it is by
-     default for this target SDK. -->
+<!-- Stream hosts are arbitrary user/feed URLs and are often plain HTTP (e.g. http://193.47.62.41/...), so cleartext must be permitted or ExoPlayer/WebView requests to them are blocked on the phone ("Cleartext HTTP traffic not permitted"). HTTPS posture is unchanged: system CAs only, so a user-installed CA still cannot validate the app's HTTPS connections. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
