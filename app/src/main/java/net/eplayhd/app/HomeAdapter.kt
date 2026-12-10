@@ -1,6 +1,7 @@
 package net.eplayhd.app
 
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -442,6 +443,7 @@ class HomeAdapter(
         super.onViewRecycled(holder)
         if (holder is BannerViewHolder) holder.stopAutoAdvance()
         if (holder is ChannelViewHolder) holder.stopPulse()
+        if (holder is MatchViewHolder) holder.stopBadgeAnimation()
     }
 
     override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
@@ -560,6 +562,7 @@ class HomeAdapter(
         private var durationSeconds: Int = 6
         private var currentIndex: Int = 0
         private var autoRunnable: Runnable? = null
+        private val dotWidthAnimators = HashMap<View, ValueAnimator>()
 
         init {
             pager.layoutManager = layoutManager
@@ -618,6 +621,7 @@ class HomeAdapter(
 
         fun bind(item: HomeItem.Banner) {
             stopAutoAdvance()
+            applySixteenNineCardHeight()
             banners = item.banners
             durationSeconds = if (item.durationSeconds > 0) item.durationSeconds else 6
             currentIndex = 0
@@ -633,7 +637,24 @@ class HomeAdapter(
             startAutoAdvance()
         }
 
+        /** Website hero: the card is 16:9 of its measured width
+         * (never shorter than the old 176dp floor), so the
+         * cover artwork fills the card exactly like the site
+         * slider. Re-measured on every bind, so rotation
+         * re-fits the card. */
+        private fun applySixteenNineCardHeight() {
+            cardView.post {
+                val w = cardView.width
+                if (w <= 0) return@post
+                val params = cardView.layoutParams
+                params.height = maxOf(cardView.dp(176), w * 9 / 16)
+                cardView.layoutParams = params
+            }
+        }
+
         private fun buildDots() {
+            dotWidthAnimators.values.forEach { it.cancel() }
+            dotWidthAnimators.clear()
             dotsRow.removeAllViews()
             val ctx = dotsRow.context
             for (i in banners.indices) {
@@ -657,12 +678,33 @@ class HomeAdapter(
                 } else {
                     COLOR_OUTLINE
                 }
-                val width = if (active) dot.dp(24) else dot.dp(6)
-                dot.layoutParams = LinearLayout.LayoutParams(width, dot.dp(6)).apply {
-                    marginStart = dot.dp(3)
-                    marginEnd = dot.dp(3)
-                }
+                val targetWidth = if (active) dot.dp(24) else dot.dp(6)
+                val params = dot.layoutParams as LinearLayout.LayoutParams
+                params.height = dot.dp(6)
+                params.marginStart = dot.dp(3)
+                params.marginEnd = dot.dp(3)
                 dot.background = roundedBg(color, 999f)
+                // Animate the active-dot widening (site: transition-all
+                // w-6 vs w-2) instead of swapping widths instantly.
+                // When the width is already right (e.g. scroll-idle
+                // refires), skip the animation entirely.
+                dotWidthAnimators.remove(dot)?.cancel()
+                if (params.width == targetWidth) {
+                    params.width = targetWidth
+                    dot.layoutParams = params
+                } else {
+                    val animator = ValueAnimator.ofInt(params.width, targetWidth).apply {
+                        duration = 200
+                        addUpdateListener { animation ->
+                            val lp = dot.layoutParams as LinearLayout.LayoutParams
+                            lp.width = animation.animatedValue as Int
+                            dot.layoutParams = lp
+                        }
+                    }
+                    dotWidthAnimators[dot] = animator
+                    dot.layoutParams = params
+                    animator.start()
+                }
             }
         }
 
@@ -800,9 +842,10 @@ class HomeAdapter(
 
             // Stitch chips: selected = solid orange with dark text;
             // unselected = surface-container-high with an
-            // outline-variant hairline. Sport chips carry an icon
-            // (cricket orange, football sky); the Live pill carries a
-            // red dot. The two states must be unmistakable at a glance.
+            // outline-variant hairline. Sport chips show only the
+            // emoji already in the feed sport name; the Live pill
+            // carries a red dot. The two states must be unmistakable
+            // at a glance.
             fun chipBackground(active: Boolean) = if (active) {
                 roundedBg(primary, 999f)
             } else {
@@ -826,19 +869,10 @@ class HomeAdapter(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { marginEnd = chip.dp(8) }
-                    if (name != "All Sports") {
-                        val icon = ImageView(ctx).apply {
-                            setImageResource(sportIconRes(name))
-                            imageTintList = android.content.res.ColorStateList.valueOf(
-                                if (active) onPrimary
-                                else ContextCompat.getColor(ctx, sportIconTintRes(name))
-                            )
-                            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
-                                marginEnd = dp(6)
-                            }
-                        }
-                        chip.addView(icon)
-                    }
+                    // No vector icon: the feed sport name already
+                    // carries its emoji (e.g. "🏏 Cricket"), which is
+                    // the icon Sharif wants. Adding the vector too
+                    // showed a doubled icon.
                     val label = TextView(ctx).apply {
                         text = name
                         textSize = 11f
@@ -868,7 +902,7 @@ class HomeAdapter(
                 val pill = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(14), dp(7), dp(14), dp(7))
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
                     background = chipBackground(active)
                 }
                 val labelView = TextView(ctx).apply {
@@ -885,7 +919,7 @@ class HomeAdapter(
                     setTextColor(if (active) Color.WHITE else onSurfaceVariant)
                     typeface = Typeface.DEFAULT_BOLD
                     gravity = Gravity.CENTER
-                    minWidth = dp(22)
+                    minWidth = dp(20)
                     setPadding(dp(5), 0, dp(5), 0)
                     background = ovalBg(
                         if (active) Color.parseColor("#7C2D12")
@@ -893,14 +927,14 @@ class HomeAdapter(
                     )
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
-                        dp(22)
-                    ).apply { marginStart = dp(8) }
+                        dp(20)
+                    ).apply { marginStart = dp(6) }
                 }
                 pill.addView(countView)
                 pill.layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = pill.dp(8) }
+                ).apply { marginEnd = pill.dp(6) }
                 pill.setOnClickListener { adapter.selectStatus(key) }
                 statusPills.addView(pill)
             }
@@ -1057,6 +1091,7 @@ class HomeAdapter(
         private val dateTimeText: TextView = view.findViewById(R.id.dateTimeText)
 
         private var match: FeedMatch? = null
+        private var badgePulse: ObjectAnimator? = null
 
         init {
             view.background = roundedBg(
@@ -1190,6 +1225,24 @@ class HomeAdapter(
                 matchLabelBadge.letterSpacing = 0.05f
             }
             applyStatusBadge(statusBadge, m.effectiveStatus, m.isStumps)
+
+            // Status-badge animation (Sharif): entrance on every bind;
+            // LIVE badges keep a gentle continuous pulse afterwards,
+            // other states animate in once only. Any previous animation
+            // is cancelled first so a recycled holder never carries a
+            // stale pulse onto a rebound card.
+            stopBadgeAnimation()
+            val isLiveBadge = m.effectiveStatus == "live" && !m.isStumps
+            statusBadge.alpha = 0f
+            statusBadge.scaleX = 0.92f
+            statusBadge.scaleY = 0.92f
+            statusBadge.animate()
+                .alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(250)
+                .withEndAction {
+                    if (isLiveBadge && match === m) startBadgePulse()
+                }
+                .start()
 
             // Lineup / priority badges (inline in the sport row).
             lineupBadge.visibility = if (m.lineupAnnouncedBadge) View.VISIBLE else View.GONE
@@ -1461,6 +1514,30 @@ class HomeAdapter(
             row.addView(left)
             row.addView(right)
             return row
+        }
+
+        /** Cancels the badge pulse and any in-flight entrance, and
+         * restores the badge to its resting state. Called at the start
+         * of every bind and from onViewRecycled, so a looping pulse can
+         * never survive a rebind or leak onto a recycled card. */
+        fun stopBadgeAnimation() {
+            badgePulse?.cancel()
+            badgePulse = null
+            statusBadge.animate().cancel()
+            statusBadge.alpha = 1f
+            statusBadge.scaleX = 1f
+            statusBadge.scaleY = 1f
+        }
+
+        private fun startBadgePulse() {
+            badgePulse?.cancel()
+            badgePulse = null
+            badgePulse = ObjectAnimator.ofFloat(statusBadge, "alpha", 1f, 0.65f).apply {
+                duration = 1200
+                repeatMode = ObjectAnimator.REVERSE
+                repeatCount = ObjectAnimator.INFINITE
+                start()
+            }
         }
 
         fun updateTick(nowSec: Long, secondsCounter: Int) {
