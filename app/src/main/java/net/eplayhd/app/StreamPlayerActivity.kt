@@ -854,8 +854,11 @@ class StreamPlayerActivity : AppCompatActivity() {
         showLoading("Trying server…")
         hideError()
         val headers = attempt.headers.toMutableMap()
+        val effectiveUa = headers["User-Agent"]?.takeIf { it.isNotBlank() }
+            ?: StreamResolver.PLAYBACK_USER_AGENT
         val httpFactory: HttpDataSource.Factory =
-            DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
+            DefaultHttpDataSource.Factory().setUserAgent(effectiveUa)
+                .setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
         val exoPlayer = ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
         val itemBuilder = MediaItem.Builder().setUri(attempt.url)
