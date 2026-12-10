@@ -12,8 +12,8 @@ android {
         applicationId = "net.eplayhd.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.2.5"
+        versionCode = 20
+        versionName = "1.2.6"
         // Only the languages/resources the app actually ships.
         resourceConfigurations.add("en")
     }
