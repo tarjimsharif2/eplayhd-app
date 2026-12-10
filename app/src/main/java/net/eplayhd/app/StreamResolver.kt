@@ -48,6 +48,18 @@ object StreamResolver {
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+    /**
+     * Browser-like User-Agent for playback attempts (v1.2.2). PROVEN
+     * 10 Dec 2026 by curl: the fawnews-family origin returns 403
+     * unless the request carries BOTH Referer http://www.fawanews.sc
+     * AND a browser-like User-Agent — this exact UA + Referer
+     * returned HTTP 200. Non-browser UAs (e.g. "ePlayHD-App/...",
+     * ExoPlayer's default) are gated out, so a browser UA default is
+     * required; a feed-supplied user_agent still wins.
+     */
+    const val PLAYBACK_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
     const val MIME_M3U8 = "application/x-mpegURL"
     const val MIME_MPD = "application/dash+xml"
 
@@ -118,18 +130,22 @@ object StreamResolver {
 
     /**
      * Header map for one playback attempt. Feed keys become real HTTP
-     * header names. A User-Agent from the feed wins; when absent,
-     * nothing is sent and ExoPlayer's default UA applies (never
-     * invent one). Fawnews fallback: when the feed gave no Referer
-     * and the played URL or its source page is fawnews-family
-     * (fawanews.sc / cricfoots.com), send the user-proven Referer.
-     * Cookies are never read, never sent.
+     * header names. A User-Agent from the feed wins; when absent, the
+     * browser-like PLAYBACK_USER_AGENT default applies — gated
+     * origins 403 non-browser UAs, so sending no UA (ExoPlayer's
+     * default) breaks playback. Fawnews fallback: when the feed gave
+     * no Referer and the played URL or its source page is
+     * fawnews-family (fawanews.sc / cricfoots.com), send the
+     * user-proven Referer. Cookies are never read, never sent.
      */
     fun headersFor(direct: DirectInfo, pageUrl: String, playUrl: String): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         direct.headers["referer"]?.takeIf { it.isNotBlank() }?.let { out["Referer"] = it }
         direct.headers["origin"]?.takeIf { it.isNotBlank() }?.let { out["Origin"] = it }
         direct.headers["user_agent"]?.takeIf { it.isNotBlank() }?.let { out["User-Agent"] = it }
+        if (!out.containsKey("User-Agent")) {
+            out["User-Agent"] = PLAYBACK_USER_AGENT
+        }
         if (!out.containsKey("Referer") &&
             (isFawnewsFamily(pageUrl) || isFawnewsFamily(playUrl))
         ) {
