@@ -192,6 +192,23 @@ class StreamPlayerActivity : AppCompatActivity() {
     private var attemptReachedReady: Boolean = false
     private var watchdogGeneration: Int = -1
 
+    // Mid-playback resilience (v1.2.5): a single transient error must
+    // not kill a playing stream. Same-attempt retries are capped at
+    // 2 and reset when playback reaches READY; behind-live-window
+    // recoveries are capped at 3 per attempt. Both counters reset in
+    // playAttempt(); the retry counter also resets on STATE_READY.
+    private var consecutiveErrorRetries: Int = 0
+    private var liveWindowRecoveries: Int = 0
+    private var pendingErrorRetryGeneration: Int = -1
+
+    private val errorRetryRunnable = Runnable {
+        if (pendingErrorRetryGeneration == generation && !isFinishing && !isDestroyed) {
+            pendingErrorRetryGeneration = -1
+            val attempt = currentAttempts.getOrNull(currentAttemptIndex)
+            if (attempt != null) playAttempt(attempt)
+        }
+    }
+
     private val bufferingWatchdogRunnable = Runnable {
         if (watchdogGeneration == generation && !attemptReachedReady && player != null) {
             Log.w("EPlayHD", "buffering watchdog: attempt never reached READY")
@@ -204,6 +221,27 @@ class StreamPlayerActivity : AppCompatActivity() {
             // Never log the error detail: it can embed a stream URL.
             Log.w("EPlayHD", "stream player error")
             mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+            // Behind-live-window: the live edge moved past the
+            // buffered position (common on a long-lived HLS
+            // stream). Recover in place at the live edge instead
+            // of abandoning the server; capped per attempt.
+            if (isBehindLiveWindow(error) && liveWindowRecoveries < 3) {
+                liveWindowRecoveries++
+                player?.seekToDefaultPosition()
+                player?.prepare()
+                player?.playWhenReady = true
+                return
+            }
+            // Any other error: retry the SAME attempt twice, after
+            // a short delay, before giving up on this server. A
+            // single transient error must not kill playback.
+            // playAttempt() re-arms the watchdog for the retry.
+            if (consecutiveErrorRetries < 2) {
+                consecutiveErrorRetries++
+                pendingErrorRetryGeneration = generation
+                mainHandler.postDelayed(errorRetryRunnable, 1_000)
+                return
+            }
             advanceAfterError()
         }
 
@@ -216,6 +254,7 @@ class StreamPlayerActivity : AppCompatActivity() {
             when (playbackState) {
                 Player.STATE_READY -> {
                     attemptReachedReady = true
+                    consecutiveErrorRetries = 0
                     mainHandler.removeCallbacks(bufferingWatchdogRunnable)
                     hideLoading()
                     hideError()
@@ -233,6 +272,19 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
     }
 
+    /** True when [error] (or any cause in its chain) reports the
+     * player behind the live window. The cause is matched by class
+     * name so no extra Media3 import is needed. */
+    private fun isBehindLiveWindow(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) return true
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            if (cause.javaClass.name.endsWith("BehindLiveWindowException")) return true
+            cause = cause.cause
+        }
+        return false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -246,6 +298,11 @@ class StreamPlayerActivity : AppCompatActivity() {
 
         playerView = findViewById(R.id.streamPlayerView)
         playerView.useController = false
+        // Aspect Fit is the default: set explicitly (the layout
+        // also declares resize_mode="fit" and aspectModes[0] is
+        // Fit) so the default cannot drift.
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        aspectIndex = 0
         playerContainer = findViewById(R.id.streamPlayerContainer)
         controlsOverlay = findViewById(R.id.streamControlsOverlay)
         statusText = findViewById(R.id.streamStatusText)
@@ -320,6 +377,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         })
 
         resizePlayer()
+        updateOverlayServerVisibility()
         mainHandler.post(progressRunnable)
         if (slug.isBlank()) {
             finishWithFallback()
@@ -362,6 +420,19 @@ class StreamPlayerActivity : AppCompatActivity() {
         detailContainer.visibility = if (show) View.VISIBLE else View.GONE
     }
 
+    /** The on-video server name (chip row + status text) shows only
+     * in landscape or fullscreen. In portrait the below-player
+     * SELECT FEED card carries the server choice, so the name must
+     * not sit on the video. This sets only the two views' own
+     * visibility; the overlay container's show/hide semantics and
+     * the detail-section visibility are untouched. */
+    private fun updateOverlayServerVisibility() {
+        val visible = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            isFullscreen
+        chipsRow.visibility = if (visible) View.VISIBLE else View.GONE
+        statusText.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
     /** Below-player server chip tap: switch playback to that server
      * when it can play natively, mirroring the overlay chips (the
      * preferred-first ordering in onServersLoaded is unchanged for
@@ -402,6 +473,7 @@ class StreamPlayerActivity : AppCompatActivity() {
     private fun showControls() {
         if (locked || stateSuppressesControls) return
         controlsOverlay.visibility = View.VISIBLE
+        updateOverlayServerVisibility()
         scheduleHideControls()
     }
 
@@ -764,6 +836,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
         val currentId = servers.getOrNull(currentServerIndex)?.id.orEmpty()
         if (currentId.isNotBlank()) detailSection?.onPlayerServerChanged(currentId)
+        updateOverlayServerVisibility()
     }
 
     private fun switchServer(index: Int) {
@@ -876,6 +949,8 @@ class StreamPlayerActivity : AppCompatActivity() {
         // above). A stall advances to the next attempt/server instead of
         // spinning at "Buffering…" forever.
         attemptReachedReady = false
+        consecutiveErrorRetries = 0
+        liveWindowRecoveries = 0
         watchdogGeneration = generation
         mainHandler.postDelayed(bufferingWatchdogRunnable, 30_000)
         val headers = attempt.headers.toMutableMap()
@@ -929,6 +1004,8 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     private fun releasePlayer() {
         mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+        mainHandler.removeCallbacks(errorRetryRunnable)
+        pendingErrorRetryGeneration = -1
         player?.removeListener(playerListener)
         player?.release()
         player = null
@@ -1019,6 +1096,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         // (with its data, no refetch) in portrait.
         resizePlayer()
         updateDetailVisibility()
+        updateOverlayServerVisibility()
         if (!locked) showControls()
     }
 
@@ -1042,6 +1120,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         resizePlayer()
         updateDetailVisibility()
+        updateOverlayServerVisibility()
     }
 
     private fun dp(value: Int): Int =
@@ -1073,6 +1152,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(hideControlsRunnable)
         mainHandler.removeCallbacks(progressRunnable)
         mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+        mainHandler.removeCallbacks(errorRetryRunnable)
         releasePlayer()
     }
 }
