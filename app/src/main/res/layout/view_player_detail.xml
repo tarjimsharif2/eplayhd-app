@@ -125,6 +125,68 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
+                    <!-- Player area: server selector + Watch. -->
+                    <LinearLayout
+                        android:id="@+id/detailPlayerCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="vertical"
+                        android:paddingStart="16dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="SELECT FEED"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/detailServerCount"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:gravity="end"
+                                android:textColor="@color/primary"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <HorizontalScrollView
+                            android:id="@+id/detailServerScroll"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/detailServerChips"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+
+                        <TextView
+                            android:id="@+id/detailServersLoadingText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="center"
+                            android:text="Finding servers…"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
                     <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
                         android:id="@+id/detailHeaderCard"
                         android:layout_width="match_parent"
@@ -135,101 +197,156 @@
                         android:paddingEnd="16dp"
                         android:paddingBottom="18dp">
 
-                        <!-- Header: centered name + season line; tournament logo tile
-                             overlaid at the top-right corner; status pill top-left. -->
-                        <FrameLayout
+                        <!-- Title row (website header-card rule): tournament logo
+                             tile + title block + status pill, all in-flow. The
+                             title column takes the remaining width, so a long
+                             title wraps inside it and can never run underneath
+                             the logo tile or the pill (the website's own
+                             pill-over-title overlap is NOT mirrored). -->
+                        <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
+                            <!-- Tournament logo tile (website: 36dp tile at the
+                                 left of the title row; gone when no logo). -->
+                            <FrameLayout
+                                android:id="@+id/detailTournLogoWrap"
+                                android:layout_width="36dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="12dp"
+                                android:visibility="gone">
+
+                                <ImageView
+                                    android:id="@+id/detailTournLogo"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:contentDescription="Tournament logo"
+                                    android:padding="4dp" />
+
+                                <TextView
+                                    android:id="@+id/detailTournInitials"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:gravity="center"
+                                    android:textColor="@color/primary"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+                            </FrameLayout>
+
+                            <!-- Title block: tournament name + sport/season line. -->
                             <LinearLayout
                                 android:id="@+id/detailHeaderColumn"
-                                android:layout_width="match_parent"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
+                                android:layout_weight="1"
                                 android:orientation="vertical">
 
                                 <TextView
                                     android:id="@+id/detailTournamentName"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:layout_marginStart="56dp"
-                                    android:layout_marginEnd="56dp"
                                     android:breakStrategy="simple"
-                                    android:gravity="center"
+                                    android:ellipsize="end"
+                                    android:letterSpacing="0.2"
                                     android:maxLines="2"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="16sp"
+                                    android:textAllCaps="true"
+                                    android:textColor="@color/primary"
+                                    android:textSize="11sp"
                                     android:textStyle="bold" />
 
+                                <!-- Second line (website: "Sport • Season"): the
+                                     sport pill always shows; the season /
+                                     match-number text hides when empty. -->
                                 <LinearLayout
-                                    android:id="@+id/detailSeasonRow"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:layout_marginStart="56dp"
-                                    android:layout_marginTop="6dp"
-                                    android:layout_marginEnd="56dp"
+                                    android:layout_marginTop="4dp"
                                     android:gravity="center_vertical"
-                                    android:orientation="horizontal"
-                                    android:visibility="gone">
+                                    android:orientation="horizontal">
 
-                                    <View
-                                        android:layout_width="28dp"
-                                        android:layout_height="1dp"
-                                        android:background="@color/outline" />
-
-                                    <TextView
-                                        android:id="@+id/detailSeasonText"
+                                    <LinearLayout
+                                        android:id="@+id/detailSportPill"
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:layout_marginStart="10dp"
-                                        android:layout_marginEnd="10dp"
-                                        android:ellipsize="end"
-                                        android:gravity="center"
-                                        android:maxLines="1"
-                                        android:textColor="@color/primary"
-                                        android:textSize="11sp"
-                                        android:textStyle="bold" />
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingStart="10dp"
+                                        android:paddingTop="5dp"
+                                        android:paddingEnd="10dp"
+                                        android:paddingBottom="5dp">
 
-                                    <View
-                                        android:layout_width="28dp"
-                                        android:layout_height="1dp"
-                                        android:background="@color/outline" />
+                                        <TextView
+                                            android:id="@+id/detailSportPillText"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:textColor="@color/text_primary"
+                                            android:textSize="11sp" />
+                                    </LinearLayout>
+
+                                    <LinearLayout
+                                        android:id="@+id/detailSeasonRow"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="8dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:visibility="gone">
+
+                                        <TextView
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="•"
+                                            android:textColor="@color/text_secondary"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/detailSeasonText"
+                                            android:layout_width="0dp"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="6dp"
+                                            android:layout_weight="1"
+                                            android:ellipsize="end"
+                                            android:maxLines="1"
+                                            android:textColor="@color/text_secondary"
+                                            android:textSize="11sp" />
+                                    </LinearLayout>
                                 </LinearLayout>
+                            </LinearLayout>
 
-                        <!-- Sport pill + lineup badge row. The end margin
-                             reserves the overlaid logo tile's width so
-                             a long badge row never runs underneath it. -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="14dp"
-                            android:layout_marginEnd="56dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <LinearLayout
-                                android:id="@+id/detailSportPill"
+                            <!-- Status pill, in-flow at the end of the title row. -->
+                            <TextView
+                                android:id="@+id/detailStatusBadge"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal"
-                                android:paddingStart="10dp"
+                                android:layout_marginStart="10dp"
+                                android:maxLines="1"
+                                android:paddingStart="12dp"
                                 android:paddingTop="5dp"
-                                android:paddingEnd="10dp"
-                                android:paddingBottom="5dp">
+                                android:paddingEnd="12dp"
+                                android:paddingBottom="5dp"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
-                                <TextView
-                                    android:id="@+id/detailSportPillText"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
+                        <!-- Lineup / Test Day badges (in-flow row below the
+                             title; hidden when neither badge shows). -->
+                        <LinearLayout
+                            android:id="@+id/detailBadgesRow"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
 
                             <TextView
                                 android:id="@+id/detailLineupBadge"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
                                 android:paddingStart="8dp"
                                 android:paddingTop="3dp"
                                 android:paddingEnd="8dp"
@@ -559,12 +676,21 @@
                             android:textSize="11sp"
                             android:visibility="gone" />
 
-                        <!-- Footer: centered venue line + centered date line. -->
+                        <!-- Footer (website order: date • time, then venue). -->
+                        <TextView
+                            android:id="@+id/detailDateTimeText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="center"
+                            android:textSize="11sp"
+                            android:visibility="gone" />
+
                         <LinearLayout
                             android:id="@+id/detailVenueRow"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="4dp"
                             android:gravity="center"
                             android:orientation="horizontal"
                             android:visibility="gone">
@@ -582,63 +708,6 @@
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11sp" />
                         </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/detailDateTimeText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center"
-                            android:textSize="11sp"
-                            android:visibility="gone" />
-
-                        <!-- Centered status pill at the bottom (site header-card rule:
-                             status badge; STUMPS wins over the status). -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:gravity="center"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/detailStatusBadge"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:paddingStart="14dp"
-                                android:paddingTop="5dp"
-                                android:paddingEnd="14dp"
-                                android:paddingBottom="5dp"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-                        </LinearLayout>
-
-                        <!-- Tournament logo tile, overlaid top-right of the card. -->
-                        <FrameLayout
-                            android:id="@+id/detailTournLogoWrap"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
-                            android:layout_gravity="top|end"
-                            android:visibility="gone">
-
-                            <ImageView
-                                android:id="@+id/detailTournLogo"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:contentDescription="Tournament logo"
-                                android:padding="4dp" />
-
-                            <TextView
-                                android:id="@+id/detailTournInitials"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:gravity="center"
-                                android:textColor="@color/primary"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
-                        </FrameLayout>
-                        </FrameLayout>
                     </LinearLayout>
 
                     <!-- Sponsor notices: before_stream. -->
@@ -649,68 +718,6 @@
                         android:layout_marginTop="12dp"
                         android:orientation="vertical"
                         android:visibility="gone" />
-
-                    <!-- Player area: server selector + Watch. -->
-                    <LinearLayout
-                        android:id="@+id/detailPlayerCard"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:orientation="vertical"
-                        android:paddingStart="16dp"
-                        android:paddingTop="14dp"
-                        android:paddingEnd="16dp"
-                        android:paddingBottom="16dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="SELECT FEED"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="10sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/detailServerCount"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:gravity="end"
-                                android:textColor="@color/primary"
-                                android:textSize="10sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <HorizontalScrollView
-                            android:id="@+id/detailServerScroll"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:scrollbars="none">
-
-                            <LinearLayout
-                                android:id="@+id/detailServerChips"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:orientation="horizontal" />
-                        </HorizontalScrollView>
-
-                        <TextView
-                            android:id="@+id/detailServersLoadingText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:gravity="center"
-                            android:text="Finding servers…"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
 
                     <!-- Sponsor notices: before_servers. -->
                     <LinearLayout
