@@ -184,10 +184,26 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
     }
 
+    // First-load stall guard: an attempt that never reaches READY must
+    // advance instead of spinning at "Buffering…" forever. The flag is
+    // reset in playAttempt() and set when STATE_READY fires; the
+    // generation snapshot ignores a watchdog left over from an
+    // attempt that was already replaced.
+    private var attemptReachedReady: Boolean = false
+    private var watchdogGeneration: Int = -1
+
+    private val bufferingWatchdogRunnable = Runnable {
+        if (watchdogGeneration == generation && !attemptReachedReady && player != null) {
+            Log.w("EPlayHD", "buffering watchdog: attempt never reached READY")
+            advanceAfterError()
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             // Never log the error detail: it can embed a stream URL.
             Log.w("EPlayHD", "stream player error")
+            mainHandler.removeCallbacks(bufferingWatchdogRunnable)
             advanceAfterError()
         }
 
@@ -199,6 +215,8 @@ class StreamPlayerActivity : AppCompatActivity() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_READY -> {
+                    attemptReachedReady = true
+                    mainHandler.removeCallbacks(bufferingWatchdogRunnable)
                     hideLoading()
                     hideError()
                     val name = currentServerName()
@@ -853,6 +871,13 @@ class StreamPlayerActivity : AppCompatActivity() {
         releasePlayer()
         showLoading("Trying server…")
         hideError()
+        // First-load stall guard: re-arm the 30s buffering watchdog for
+        // this attempt (any previous one was cancelled by releasePlayer()
+        // above). A stall advances to the next attempt/server instead of
+        // spinning at "Buffering…" forever.
+        attemptReachedReady = false
+        watchdogGeneration = generation
+        mainHandler.postDelayed(bufferingWatchdogRunnable, 30_000)
         val headers = attempt.headers.toMutableMap()
         val effectiveUa = headers["User-Agent"]?.takeIf { it.isNotBlank() }
             ?: StreamResolver.PLAYBACK_USER_AGENT
@@ -861,9 +886,11 @@ class StreamPlayerActivity : AppCompatActivity() {
                 .setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
         val exoPlayer = ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
-        val itemBuilder = MediaItem.Builder().setUri(attempt.url)
-        attempt.mimeType?.let { itemBuilder.setMimeType(it) }
-        exoPlayer.setMediaItem(itemBuilder.build())
+        // No explicit MIME type: let ExoPlayer infer from the URL, exactly
+        // like PlayerActivity (Network Stream) does. The explicit
+        // "application/x-mpegURL" path stalled at Buffering on a stream
+        // that plays in NS Player and in PlayerActivity.
+        exoPlayer.setMediaItem(MediaItem.fromUri(attempt.url))
         exoPlayer.addListener(playerListener)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -901,6 +928,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         servers.getOrNull(currentServerIndex)?.name.orEmpty()
 
     private fun releasePlayer() {
+        mainHandler.removeCallbacks(bufferingWatchdogRunnable)
         player?.removeListener(playerListener)
         player?.release()
         player = null
@@ -1044,6 +1072,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         generation++
         mainHandler.removeCallbacks(hideControlsRunnable)
         mainHandler.removeCallbacks(progressRunnable)
+        mainHandler.removeCallbacks(bufferingWatchdogRunnable)
         releasePlayer()
     }
 }
