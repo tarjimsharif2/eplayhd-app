@@ -71,7 +71,8 @@ class PlayerActivity : AppCompatActivity() {
         headers["User-Agent"] = StreamResolver.PLAYBACK_USER_AGENT
 
         val httpFactory: HttpDataSource.Factory =
-            DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
+            DefaultHttpDataSource.Factory().setUserAgent(StreamResolver.PLAYBACK_USER_AGENT)
+                .setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
 
         val drmScheme = intent.getStringExtra(EXTRA_DRM_SCHEME).orEmpty()
