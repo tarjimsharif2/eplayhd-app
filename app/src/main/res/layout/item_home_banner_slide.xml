@@ -4,12 +4,13 @@
     android:layout_height="match_parent"
     android:background="@color/background">
 
-    <!-- fitCenter: the whole artwork shows, nothing clipped at the
-         top (centerCrop cut the artwork's own top badge off). -->
+    <!-- centerCrop: cover-fill like the site hero (aspect 16/9) —
+         the artwork fills the whole card instead of letterboxing
+         on the dark background. The scrim keeps the title readable. -->
     <ImageView
         android:id="@+id/slideImage"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="Banner image"
-        android:scaleType="fitCenter" />
+        android:scaleType="centerCrop" />
 </FrameLayout>
