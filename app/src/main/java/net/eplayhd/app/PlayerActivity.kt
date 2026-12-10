@@ -66,7 +66,9 @@ class PlayerActivity : AppCompatActivity() {
         intent.getStringExtra(EXTRA_COOKIE)?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
         intent.getStringExtra(EXTRA_REFERER)?.takeIf { it.isNotBlank() }?.let { headers["Referer"] = it }
         intent.getStringExtra(EXTRA_ORIGIN)?.takeIf { it.isNotBlank() }?.let { headers["Origin"] = it }
-        headers["User-Agent"] = "ePlayHD-App/1.0.1 (Android)"
+        // Browser-like UA: gated origins 403 non-browser UAs (proven
+        // 10 Dec 2026 — Referer + this UA returned HTTP 200).
+        headers["User-Agent"] = StreamResolver.PLAYBACK_USER_AGENT
 
         val httpFactory: HttpDataSource.Factory =
             DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
