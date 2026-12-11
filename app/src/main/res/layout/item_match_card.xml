@@ -594,16 +594,6 @@
             android:visibility="gone" />
 
         <TextView
-            android:id="@+id/tossText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="start"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/resultText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -659,6 +649,48 @@
             android:gravity="center"
             android:textSize="11sp"
             android:visibility="gone" />
+
+        <!-- Toss line (cricket only): small centered chip below the
+             venue/date lines and above the bottom status-pill row.
+             A gold coin carrying the decision symbol (bat/ball) on
+             its face flips like the website's animate-coin-flip and
+             sits before the orange toss text; the text itself never
+             animates. The 8dp vertical padding reserves room for the
+             coin's hop, so the coin flips inside the chip border.
+             GONE until the feed carries toss data, so the
+             card is unchanged without it. -->
+        <LinearLayout
+            android:id="@+id/tossText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_toss_chip"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tossCoin"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_toss_coin"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tossLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/primary"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <!-- Bottom row: match label chip (FINAL etc.) beside the
              status pill, centered. No new row when the label is
