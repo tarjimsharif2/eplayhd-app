@@ -42,6 +42,9 @@ class NotificationsAdapter(
         holder.body.visibility = if (push.body.isBlank()) View.GONE else View.VISIBLE
         holder.time.text = fmt.format(Date(push.time))
         holder.itemView.setOnClickListener { onClick(push) }
+        // TV Mode: scaled text (12dp card radius) + orange focus ring.
+        TvMode.applyTextSizes(holder.itemView, TvMode.isEnabled(holder.itemView.context))
+        TvMode.applyFocusRing(holder.itemView, 12)
 
         if (animatedPositions.add(position)) {
             holder.itemView.alpha = 0f
