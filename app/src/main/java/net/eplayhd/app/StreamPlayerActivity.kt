@@ -17,6 +17,7 @@ import android.util.Log
 import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -146,6 +147,15 @@ class StreamPlayerActivity : AppCompatActivity() {
     private lateinit var detailContainer: FrameLayout
     private var detailSection: MatchDetailSection? = null
     private var inPip: Boolean = false
+
+    // Whole-app TV Mode: the detail section (MatchDetailSection) is
+    // untouched by this build, so its text is scaled from here. The
+    // section rebuilds its views on every data refresh, so a
+    // coalesced global-layout hook re-applies the scale whenever
+    // the detail tree changes. Playback code is not touched.
+    private var detailTvScaleHookAdded: Boolean = false
+    private var detailTvScalePending: Boolean = false
+    private var detailTvLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
     private var player: ExoPlayer? = null
     private var kind: String = "match"
@@ -409,7 +419,33 @@ class StreamPlayerActivity : AppCompatActivity() {
         })
         detailSection = section
         section.start(slug, webUrl)
+        applyDetailTvScaling()
         updateDetailVisibility()
+    }
+
+    /**
+     * TV Mode detail scaling (non-playback UI only). The detail
+     * section rebuilds its views on data refreshes, so besides the
+     * immediate pass, a coalesced layout hook re-scales the tree
+     * whenever it changes. No-op while TV Mode is off: the listener
+     * is never added and no size is touched.
+     */
+    private fun applyDetailTvScaling() {
+        if (!TvMode.isEnabled(this)) return
+        TvMode.scaleTextSizes(detailContainer)
+        findViewById<TextView>(R.id.streamTitleText)?.let { TvMode.scaleTextSizes(it) }
+        if (detailTvScaleHookAdded) return
+        detailTvScaleHookAdded = true
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            if (detailTvScalePending) return@OnGlobalLayoutListener
+            detailTvScalePending = true
+            detailContainer.post {
+                detailTvScalePending = false
+                if (!isFinishing && !isDestroyed) TvMode.scaleTextSizes(detailContainer)
+            }
+        }
+        detailTvLayoutListener = listener
+        detailContainer.viewTreeObserver.addOnGlobalLayoutListener(listener)
     }
 
     /** The info section shows only for matches, in portrait, while
@@ -1337,6 +1373,9 @@ class StreamPlayerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         detailSection?.onResume()
+        // TV Mode: re-apply detail scaling if the mode was toggled
+        // while this activity sat in the back stack (no-op when off).
+        applyDetailTvScaling()
         if (pausedFromBackground) {
             player?.play()
             pausedFromBackground = false
@@ -1345,6 +1384,10 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        detailTvLayoutListener?.let {
+            detailContainer.viewTreeObserver.removeOnGlobalLayoutListener(it)
+        }
+        detailTvLayoutListener = null
         detailSection?.onDestroy()
         detailSection = null
         generation++
