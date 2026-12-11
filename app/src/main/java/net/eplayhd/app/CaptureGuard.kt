@@ -23,10 +23,17 @@ import java.net.URI
  * this blocks is the common HttpCanary-style flow: local VPN,
  * system HTTP proxy, or a known capture app installed. The app's
  * network security config additionally trusts system CAs only, so
- * a user-installed CA can never validate the app's own HTTPS.
+ * a user-installed CA can never validate the app's own HTTPS,
+ * and the link-carrying hosts are certificate-pinned (Pinning).
  *
  * A plain consumer VPN is indistinguishable from a capture VPN,
  * so it is blocked too — the error message says so plainly.
+ *
+ * Playback gating: feed/JSON fetches use the cached verdict
+ * ([isCaptureActive], 30s), but playback itself re-checks fresh
+ * ([isCaptureActiveFresh]) when an attempt starts and while it
+ * plays, so enabling a capture VPN mid-stream stops playback
+ * instead of handing segment URLs to the interceptor.
  */
 class CaptureBlockedException : IllegalStateException("Capture tools detected")
 
@@ -46,11 +53,26 @@ object CaptureGuard {
     fun isCaptureActive(context: Context): Boolean {
         val now = System.currentTimeMillis()
         if (now - cachedAt < CACHE_MS) return cachedResult
-        val result = vpnActive(context) || proxyActive() || captureAppInstalled(context)
+        val result = evaluate(context)
         cachedAt = now
         cachedResult = result
         return result
     }
+
+    /**
+     * Uncached verdict, for the playback gate: a capture VPN
+     * enabled mid-stream must be caught at the next check, not
+     * up to 30s later. Updates the cache like [isCaptureActive].
+     */
+    fun isCaptureActiveFresh(context: Context): Boolean {
+        val result = evaluate(context)
+        cachedAt = System.currentTimeMillis()
+        cachedResult = result
+        return result
+    }
+
+    private fun evaluate(context: Context): Boolean =
+        vpnActive(context) || proxyActive() || captureAppInstalled(context)
 
     /** Throws [CaptureBlockedException] when capture tools are active. */
     fun check(context: Context) {
@@ -79,10 +101,11 @@ object CaptureGuard {
         }
     }
 
-    /** Best-effort denylist: the two best-known capture apps. */
+    /** Best-effort denylist: known capture / packet-sniffing apps. */
     private val CAPTURE_PACKAGES = arrayOf(
         "com.guoshi.httpcanary",
-        "app.greyshirts.sslcapture"
+        "app.greyshirts.sslcapture",
+        "com.emanuelef.pcapdroid"
     )
 
     @Suppress("DEPRECATION")
