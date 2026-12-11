@@ -262,6 +262,22 @@ class HomeAdapter(
     private var homeVisible: Boolean = true
     private var attachedRecyclerView: RecyclerView? = null
 
+    // ---- whole-app TV Mode ----
+    // tvMode: text/tile scaling + focus rings (see TvMode). twoColumn:
+    // on wide screens in TV Mode the cards use two columns instead of
+    // the phone's single column, so a TV never shows one narrow
+    // phone-width column. Both are set by MainActivity before the
+    // adapter is attached; setTvMode() also covers a live toggle.
+    private var tvMode: Boolean = false
+    private var twoColumn: Boolean = false
+
+    fun setTvMode(enabled: Boolean, wide: Boolean) {
+        if (tvMode == enabled && twoColumn == wide) return
+        tvMode = enabled
+        twoColumn = wide
+        notifyDataSetChanged()
+    }
+
     fun setHomeVisible(visible: Boolean) {
         homeVisible = visible
     }
@@ -368,7 +384,20 @@ class HomeAdapter(
     // match/event/channel/tournament card per row. The old
     // half/third-width spans squeezed team names until words broke
     // mid-word ("Totte/nham"). Every item takes the full span.
-    fun spanSize(position: Int): Int = SPAN_COUNT
+    // TV Mode on a wide screen is the one exception: cards take half
+    // the span (two columns), so the grid uses the TV's width
+    // instead of one narrow phone column. Narrow TV-mode screens
+    // (a phone with the mode on) stay single-column.
+    fun spanSize(position: Int): Int {
+        if (!tvMode || !twoColumn) return SPAN_COUNT
+        return when (items.getOrNull(position)) {
+            is HomeItem.MatchItem,
+            is HomeItem.EventItem,
+            is HomeItem.ChannelItem,
+            is HomeItem.TournamentItem -> SPAN_COUNT / 2
+            else -> SPAN_COUNT
+        }
+    }
 
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         super.onAttachedToRecyclerView(recyclerView)
@@ -639,6 +668,11 @@ class HomeAdapter(
             showOverlay()
             updateDots()
             startAutoAdvance()
+            // TV Mode: scale the overlay texts; the slide itself is
+            // image-only. Prev/next arrows become D-pad-focusable.
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.makeFocusable(prevButton, tvMode)
+            TvMode.makeFocusable(nextButton, tvMode)
         }
 
         /** Website hero: the card is 16:9 of its measured width
@@ -866,13 +900,13 @@ class HomeAdapter(
                     val chip = LinearLayout(ctx).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                        setPadding(tvDp(16), tvDp(8), tvDp(16), tvDp(8))
                         background = chipBackground(active)
                     }
                     chip.layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginEnd = chip.dp(8) }
+                    ).apply { marginEnd = chip.tvDp(8) }
                     // No vector icon: the feed sport name already
                     // carries its emoji (e.g. "🏏 Cricket"), which is
                     // the icon Sharif wants. Adding the vector too
@@ -906,7 +940,7 @@ class HomeAdapter(
                 val pill = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setPadding(tvDp(10), tvDp(6), tvDp(10), tvDp(6))
                     background = chipBackground(active)
                 }
                 val labelView = TextView(ctx).apply {
@@ -923,25 +957,34 @@ class HomeAdapter(
                     setTextColor(if (active) Color.WHITE else onSurfaceVariant)
                     typeface = Typeface.DEFAULT_BOLD
                     gravity = Gravity.CENTER
-                    minWidth = dp(20)
-                    setPadding(dp(5), 0, dp(5), 0)
+                    minWidth = tvDp(20)
+                    setPadding(tvDp(5), 0, tvDp(5), 0)
                     background = ovalBg(
                         if (active) Color.parseColor("#7C2D12")
                         else COLOR_SURFACE_CONTAINER_HIGHEST
                     )
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
-                        dp(20)
-                    ).apply { marginStart = dp(6) }
+                        tvDp(20)
+                    ).apply { marginStart = tvDp(6) }
                 }
                 pill.addView(countView)
                 pill.layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = pill.dp(6) }
+                ).apply { marginEnd = pill.tvDp(6) }
                 pill.setOnClickListener { adapter.selectStatus(key) }
                 statusPills.addView(pill)
             }
+            // TV Mode: chips/pills are rebuilt on every bind, so
+            // focus flags are set here and text scales via the walk.
+            for (i in 0 until sportChips.childCount) {
+                TvMode.makeFocusable(sportChips.getChildAt(i), tvMode)
+            }
+            for (i in 0 until statusPills.childCount) {
+                TvMode.makeFocusable(statusPills.getChildAt(i), tvMode)
+            }
+            TvMode.applyTextSizes(itemView, tvMode)
         }
     }
 
@@ -1026,6 +1069,10 @@ class HomeAdapter(
                 else -> View.GONE
             }
             updateTick(System.currentTimeMillis() / 1000)
+            // TV Mode: bigger logo tile, scaled text, orange focus ring.
+            TvMode.resizeSquare(logoWrap, 48)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
 
         fun updateTick(nowSec: Long) {
@@ -1470,6 +1517,13 @@ class HomeAdapter(
             }
 
             updateTick(System.currentTimeMillis() / 1000, 0)
+            // TV Mode: bigger team/tournament tiles, scaled text, and
+            // the orange D-pad focus ring on the card.
+            TvMode.resizeSquare(logoWrapA, 64)
+            TvMode.resizeSquare(logoWrapB, 64)
+            TvMode.resizeSquare(tournLogoWrap, 48)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
 
         private fun teamLogoBg(team: FeedTeam): Int =
@@ -1656,6 +1710,8 @@ class HomeAdapter(
             titleText.text = item.title
             targetScreen = item.targetScreen
             viewAllText.visibility = if (item.showViewAll) View.VISIBLE else View.GONE
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.makeFocusable(viewAllText, tvMode)
         }
     }
 
@@ -1709,6 +1765,10 @@ class HomeAdapter(
             ImageLoader.load(ch.logoUrl, logoImage, logoFallback, HomeFeed.initialsOf(ch.name))
             nameText.text = ch.name
             startPulse()
+            // TV Mode: bigger tile, scaled text, orange focus ring.
+            TvMode.resizeSquare(tile, 56)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
 
         private fun startPulse() {
@@ -1779,6 +1839,10 @@ class HomeAdapter(
             sportText.text = sportLabel
             sportText.visibility = if (sportLabel.isBlank()) View.GONE else View.VISIBLE
             liveBadge.visibility = if (t.hasLive) View.VISIBLE else View.GONE
+            // TV Mode: bigger tile, scaled text, orange focus ring.
+            TvMode.resizeSquare(tile, 48)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
     }
 
@@ -1786,6 +1850,7 @@ class HomeAdapter(
         private val text: TextView = view.findViewById(R.id.emptyText)
         fun bind(message: String) {
             text.text = message
+            TvMode.scaleTextSizes(itemView)
         }
     }
 }
