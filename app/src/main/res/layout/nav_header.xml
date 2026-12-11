@@ -14,10 +14,7 @@
 
         <FrameLayout
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_header_logo_chip"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp">
+            android:layout_height="36dp">
 
             <ImageView
                 android:layout_width="104dp"
