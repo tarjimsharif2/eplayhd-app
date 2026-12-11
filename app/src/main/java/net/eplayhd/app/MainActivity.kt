@@ -298,7 +298,7 @@ class MainActivity : AppCompatActivity() {
         // orange focus ring on D-pad focus.
         binding.navView.layoutParams.width = tvDp(280)
         binding.navView.setItemTextAppearance(R.style.TvDrawerItemText)
-        binding.navView.itemIconSize = tvDp(24)
+        binding.navView.setItemIconSize(tvDp(24))
         binding.navView.itemBackground =
             ContextCompat.getDrawable(this, R.drawable.bg_nav_item_tv)
         // Drawer header: roomier padding, bigger logo and labels.
