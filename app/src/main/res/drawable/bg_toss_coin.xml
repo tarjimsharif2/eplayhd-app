@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gold coin for the toss line, mirroring the website's
+     bg-gradient-gold disc: 135deg, #FFBF00 -> #FF9F1A
+     (hsl(45 100% 50%) -> hsl(35 100% 55%)). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <gradient
+        android:angle="135"
+        android:endColor="#FF9F1A"
+        android:startColor="#FFBF00"
+        android:type="linear" />
+</shape>
