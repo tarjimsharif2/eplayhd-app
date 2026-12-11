@@ -12,8 +12,8 @@ android {
         applicationId = "net.eplayhd.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 28
-        versionName = "1.2.14"
+        versionCode = 29
+        versionName = "1.2.15"
         // Only the languages/resources the app actually ships.
         resourceConfigurations.add("en")
     }
@@ -21,8 +21,32 @@ android {
     // Small APK is a requirement: R8 + resource shrinking on EVERY
     // build type, including debug (the installable build). Unused
     // code/resources from AndroidX/Firebase are stripped.
+    // STABLE SIGNING (stability, not secrecy — see the header of
+    // this patch file). Every CI build used to sign with a fresh
+    // random debug keystore, so updates refused to install over the
+    // old app. This dedicated keystore is uploaded ONCE to the repo
+    // (app/eplayhd-signing.keystore) and every build signs with it.
+    // The passwords below are public by design; the trust anchor is
+    // the panel-controlled apk_url, never this key. Inert until the
+    // keystore file exists in the repo.
+    if (project.file("eplayhd-signing.keystore").exists()) {
+        signingConfigs {
+            create("stable") {
+                storeFile = project.file("eplayhd-signing.keystore")
+                storePassword = "f3660482c660254c17b1100a855fb9fb9576d24aac296ee6"
+                keyAlias = "eplayhd"
+                keyPassword = "f3660482c660254c17b1100a855fb9fb9576d24aac296ee6"
+            }
+        }
+    }
+
     buildTypes {
         debug {
+            // Stable signing once the dedicated keystore is in the
+            // repo; otherwise the default debug signing applies.
+            if (project.file("eplayhd-signing.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
             // Not debuggable: behaves like a release build for sideloading.
             isDebuggable = false
             isMinifyEnabled = true
