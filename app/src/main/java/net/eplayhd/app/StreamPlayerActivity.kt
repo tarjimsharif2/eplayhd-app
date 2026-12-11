@@ -886,16 +886,181 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     /**
-     * Fetches the iframe page DIRECTLY (never through any proxy),
-     * extracts stream URLs, and builds direct attempts. Runs off the
-     * main thread; callers post results back themselves.
+     * Fetches the iframe page DIRECTLY (never through any proxy) and
+     * builds direct attempts. Runs off the main thread; callers post
+     * results back themselves.
+     *
+     * Cricfoots-family pages resolve from the page's own JSON data
+     * FIRST (the page's player loads the real stream from
+     * /api.php?action=matches; the raw HTML carries no playable
+     * URL). Any JSON failure falls through to the existing HTML
+     * extraction unchanged; other hosts use HTML extraction only.
      */
     private fun resolvePageAttempts(server: FeedServerInfo, pageUrl: String): List<PlaybackAttempt> {
+        val jsonAttempts = resolveJsonAttempts(pageUrl)
+        if (jsonAttempts.isNotEmpty()) return jsonAttempts
         val html = fetchPageText(pageUrl, server.direct!!)
         if (html.isBlank()) return emptyList()
         val urls = StreamResolver.extractStreamUrls(html)
         if (urls.isEmpty()) return emptyList()
         return StreamResolver.attemptsForExtracted(server, pageUrl, urls)
+    }
+
+    /**
+     * JSON-data resolution for cricfoots.com stream pages: fetch the
+     * page's own matches JSON, find the match + server by the
+     * page's own slug rules, and build ONE direct attempt from the
+     * matched server's streamUrl + whitelisted headers. Returns
+     * empty on every failure (non-cricfoots host, fetch/parse
+     * failure, no match/server, guarded server, unplayable entry)
+     * so the caller always falls back to HTML extraction. Never
+     * throws. No secret value is ever read, stored, or logged here.
+     */
+    private fun resolveJsonAttempts(pageUrl: String): List<PlaybackAttempt> {
+        val apiUrl = StreamResolver.cricfootsJsonUrl(pageUrl) ?: return emptyList()
+        val (matchSlug, serverSlug) = StreamResolver.matchAndServerSlugs(pageUrl) ?: return emptyList()
+        return try {
+            val text = fetchJsonText(apiUrl)
+            if (text.isBlank()) return emptyList()
+            val matches = JSONObject(text).optJSONArray("matches") ?: return emptyList()
+            var matched: JSONObject? = null
+            for (i in 0 until matches.length()) {
+                val m = matches.optJSONObject(i) ?: continue
+                val derived = StreamResolver.matchSlugFor(
+                    m.optString("homeTeam", ""),
+                    m.optString("awayTeam", "")
+                )
+                if (derived == matchSlug) {
+                    matched = m
+                    break
+                }
+            }
+            val matchObj = matched ?: return emptyList()
+            val servers = matchObj.optJSONArray("servers") ?: return emptyList()
+            // Slug map exactly like the page's getServerSlugs: order
+            // preserved, first use keeps the base slug, later
+            // duplicates get "-2", "-3", ...; keyed by id (fallback _id).
+            val usedSlugs = LinkedHashSet<String>()
+            val slugById = LinkedHashMap<String, String>()
+            for (i in 0 until servers.length()) {
+                val s = servers.optJSONObject(i) ?: continue
+                val id = s.optString("id", "").ifEmpty { s.optString("_id", "") }
+                slugById[id] = StreamResolver.uniqueServerSlug(
+                    StreamResolver.serverBaseSlug(s.optString("name", ""), s.optString("title", "")),
+                    usedSlugs
+                )
+            }
+            var target: JSONObject? = null
+            for (i in 0 until servers.length()) {
+                val s = servers.optJSONObject(i) ?: continue
+                val id = s.optString("id", "").ifEmpty { s.optString("_id", "") }
+                if (slugById[id] == serverSlug) {
+                    target = s
+                    break
+                }
+            }
+            val targetObj = target ?: return emptyList()
+            // SECRET GUARD: protected material skips the server
+            // entirely (falls through to HTML extraction). The guard
+            // inspects key presence + non-emptiness only; values are
+            // never read, stored, or logged.
+            if (hasProtectedMaterial(targetObj)) {
+                Log.w("EPlayHD", "json server skipped: protected material")
+                return emptyList()
+            }
+            if (targetObj.optString("type", "").equals("iframe", ignoreCase = true)) return emptyList()
+            val streamUrl = targetObj.optString("streamUrl", "").trim()
+            if (streamUrl.isBlank()) return emptyList()
+            val lower = streamUrl.lowercase()
+            if (!lower.contains(".m3u8") && !lower.contains(".mpd")) return emptyList()
+            val direct = DirectInfo(
+                streamUrl,
+                jsonHeaders(targetObj.optJSONObject("headers"))
+            )
+            listOf(
+                PlaybackAttempt(
+                    url = streamUrl,
+                    headers = StreamResolver.headersFor(direct, pageUrl, streamUrl),
+                    mimeType = StreamResolver.mimeTypeFor(streamUrl),
+                    label = "JSON"
+                )
+            )
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Whitelisted headers from a JSON server's headers object: ONLY
+     * referer / origin / user_agent (case-insensitive, hyphen or
+     * underscore). Every other key is ignored. Values must be
+     * strings; anything else is dropped.
+     */
+    private fun jsonHeaders(headersObj: JSONObject?): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        if (headersObj == null) return out
+        val keys = headersObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = headersObj.opt(key)
+            if (value is String && value.isNotBlank()) {
+                when (key.lowercase().replace('-', '_')) {
+                    "referer" -> out["referer"] = value
+                    "origin" -> out["origin"] = value
+                    "user_agent" -> out["user_agent"] = value
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * SECRET GUARD. True when a JSON server object carries protected
+     * material: a non-empty drmKey, any cookie value (server field
+     * or Cookie header), or a drm sub-object holding key /
+     * license-secret values beyond a bare scheme / licenseUrl
+     * marker. Inspects key PRESENCE + non-emptiness only — values
+     * are never read into a variable, stored, or logged.
+     */
+    private fun hasProtectedMaterial(serverObj: JSONObject): Boolean {
+        if (nonBlankJsonField(serverObj, "drmKey")) return true
+        if (nonBlankJsonField(serverObj, "cookie") || nonBlankJsonField(serverObj, "cookies")) return true
+        val headersObj = serverObj.optJSONObject("headers")
+        if (headersObj != null) {
+            val keys = headersObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key.lowercase() == "cookie" && nonBlankJsonField(headersObj, key)) return true
+            }
+        }
+        if (serverObj.isNull("drm")) return false
+        return when (val drm = serverObj.opt("drm")) {
+            null -> false
+            is JSONObject -> {
+                var guarded = false
+                val keys = drm.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val norm = key.lowercase().replace("_", "").replace("-", "")
+                    if (norm == "scheme" || norm == "licenseurl") continue
+                    if (nonBlankJsonField(drm, key)) {
+                        guarded = true
+                        break
+                    }
+                }
+                guarded
+            }
+            is Boolean -> drm
+            is String -> drm.isNotBlank() &&
+                drm.lowercase() !in setOf("widevine", "playready", "fairplay", "clearkey")
+            else -> true // Unexpected shape: fail closed.
+        }
+    }
+
+    /** True when [key] exists with a non-blank value (string form). Presence-only check. */
+    private fun nonBlankJsonField(obj: JSONObject, key: String): Boolean {
+        if (obj.isNull(key)) return false
+        return obj.opt(key)?.toString()?.isNotBlank() == true
     }
 
     private fun fetchPageText(pageUrl: String, direct: DirectInfo): String {
@@ -911,6 +1076,40 @@ class StreamPlayerActivity : AppCompatActivity() {
             direct.headers["referer"]?.takeIf { it.isNotBlank() }?.let {
                 setRequestProperty("Referer", it)
             }
+        }
+        try {
+            if (conn.responseCode !in 200..299) return ""
+            val reader = conn.inputStream.bufferedReader()
+            val out = StringBuilder()
+            val buf = CharArray(8192)
+            while (out.length < 2_000_000) {
+                val read = reader.read(buf)
+                if (read < 0) break
+                out.append(buf, 0, read)
+            }
+            return out.toString()
+        } catch (_: Exception) {
+            return ""
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * GETs a JSON endpoint directly (never through any proxy).
+     * Mirrors fetchPageText (timeouts, desktop UA, size cap) with
+     * Accept: application/json and no Referer. "" on every failure.
+     */
+    private fun fetchJsonText(apiUrl: String): String {
+        // Refuse while capture tools are active, same as fetchPageText.
+        if (CaptureGuard.isCaptureActive(this)) return ""
+        val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12_000
+            readTimeout = 12_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", StreamResolver.DESKTOP_USER_AGENT)
+            setRequestProperty("Accept", "application/json")
         }
         try {
             if (conn.responseCode !in 200..299) return ""
