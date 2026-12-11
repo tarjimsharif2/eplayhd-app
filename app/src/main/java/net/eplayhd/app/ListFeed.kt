@@ -75,7 +75,7 @@ object ListFeed {
     private fun fetchJson(context: Context, endpoint: String): JSONObject {
         // Capture tools must never see the feed request.
         CaptureGuard.check(context)
-        val url = URL(Api.FEED_URL + endpoint)
+        val url = URL(ServerConfig.resolveFeedUrl(context) + endpoint)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
