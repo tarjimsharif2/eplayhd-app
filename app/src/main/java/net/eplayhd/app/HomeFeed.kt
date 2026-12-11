@@ -222,7 +222,7 @@ object HomeFeed {
         // Capture tools must never see the feed request.
         CaptureGuard.check(context)
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = URL(Api.FEED_URL + "home.php?q=" + encoded)
+        val url = URL(ServerConfig.resolveFeedUrl(context) + "home.php?q=" + encoded)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
