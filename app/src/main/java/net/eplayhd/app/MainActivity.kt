@@ -30,11 +30,15 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -83,6 +87,9 @@ class MainActivity : AppCompatActivity() {
     private var listsTournamentsLoaded = false
     private var listChannelsSeq = 0
     private var listTournamentsSeq = 0
+
+    // ---- Whole-app TV Mode switch (drawer) ----
+    private var tvModeSwitch: SwitchCompat? = null
     private val homeTickHandler = Handler(Looper.getMainLooper())
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
@@ -132,11 +139,12 @@ class MainActivity : AppCompatActivity() {
         homeAdapter?.setHomeVisible(false)
     }
 
-    /** Show a native list screen: Channels, Tournaments, or TV Mode
-        (a large-tile grid over the same channels feed). The bottom
-        nav stays on Home/Channels/Tournaments exactly as in the
-        Stitch demo — TV Mode is reached from the drawer only, so it
-        does not change the bottom-nav selection. */
+    /** Show a native list screen: Channels, Tournaments, or the TV
+        Channels grid (a large-tile grid over the same channels feed).
+        The bottom nav stays on Home/Channels/Tournaments exactly as
+        in the Stitch demo — the TV grid is reached from the drawer
+        only, so it does not change the bottom-nav selection. (The
+        whole-app TV Mode switch is separate: see TvMode.) */
     private fun showNativeList(kind: String) {
         if (binding.maintenanceView.visibility == View.VISIBLE) return
         homeVisible = false
@@ -153,7 +161,7 @@ class MainActivity : AppCompatActivity() {
         val isTv = kind == ListsAdapter.KIND_TV
         binding.listTitle.text = when (kind) {
             ListsAdapter.KIND_TOURNAMENTS -> "Live Tournaments"
-            ListsAdapter.KIND_TV -> "TV Mode"
+            ListsAdapter.KIND_TV -> "TV Channels"
             else -> "Sports Channels"
         }
         if (kind == ListsAdapter.KIND_TOURNAMENTS) {
@@ -190,18 +198,124 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyListLayoutManager(grid: Boolean) {
         val density = resources.displayMetrics.density
+        // TV Mode scale is 1.0 on the phone path, so these paddings
+        // are unchanged when the mode is off.
+        val scale = TvMode.scale(this)
+        val wide = resources.configuration.screenWidthDp >= 900
+        val landscape = resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
         if (grid) {
-            val span = if (resources.configuration.orientation ==
-                Configuration.ORIENTATION_LANDSCAPE
-            ) 4 else 2
+            // TV grid: more columns on a wide TV screen (3 portrait /
+            // 5 landscape) so the tiles use the width; phone spans
+            // (2 / 4) are unchanged.
+            val span = when {
+                TvMode.isEnabled(this) && wide && landscape -> 5
+                TvMode.isEnabled(this) && wide -> 3
+                landscape -> 4
+                else -> 2
+            }
             binding.listRecyclerView.layoutManager = GridLayoutManager(this, span)
+            val side = (10 * density * scale).toInt()
             binding.listRecyclerView.setPaddingRelative(
-                (10 * density).toInt(), 0, (10 * density).toInt(), (16 * density).toInt()
+                side, 0, side, (16 * density * scale).toInt()
             )
         } else {
             binding.listRecyclerView.layoutManager = LinearLayoutManager(this)
-            binding.listRecyclerView.setPaddingRelative(0, 0, 0, (16 * density).toInt())
+            binding.listRecyclerView.setPaddingRelative(
+                0, 0, 0, (16 * density * scale).toInt()
+            )
         }
+    }
+
+    /**
+     * Whole-app TV Mode switch (drawer row). The checked state is set
+     * from the persisted flag BEFORE the listener is attached, so
+     * launch never fires a toggle. Toggling persists the flag and
+     * recreates the activity: every screen then rebinds under the
+     * new flag, and turning the mode off restores the phone layout
+     * exactly (fresh inflation, phone dimensions, no stale scale).
+     */
+    private fun setupTvModeSwitch() {
+        val item = binding.navView.menu.findItem(R.id.drawer_tv_mode_switch)
+        val switchView = item.actionView as? SwitchCompat ?: return
+        tvModeSwitch = switchView
+        switchView.isChecked = TvMode.isEnabled(this)
+        switchView.setOnCheckedChangeListener { _, checked ->
+            if (TvMode.isEnabled(this) == checked) return@setOnCheckedChangeListener
+            TvMode.setEnabled(this, checked)
+            Toast.makeText(
+                this,
+                if (checked) "TV Mode on" else "TV Mode off",
+                Toast.LENGTH_SHORT
+            ).show()
+            recreate()
+        }
+    }
+
+    /**
+     * TV Mode chrome: header, search bar, bottom nav, drawer and
+     * splash scale up; adapters get the flag so every list rebinds
+     * scaled. No-op (except the adapter flags, which match their
+     * defaults) while the mode is off, so the phone layout is
+     * untouched. All sizes below are the XML phone values times
+     * [TvMode.SCALE].
+     */
+    private fun applyTvMode() {
+        val tv = TvMode.isEnabled(this)
+        val wide = resources.configuration.screenWidthDp >= 900 ||
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        homeAdapter?.setTvMode(tv, tv && wide)
+        listsAdapter?.setTvMode(tv)
+        if (!tv) return
+        val density = resources.displayMetrics.density
+        fun tvDp(v: Int) = (v * density * TvMode.SCALE).toInt()
+
+        // Header: taller row, bigger menu/bell targets, bigger logo.
+        binding.headerRow.layoutParams.height = tvDp(56)
+        binding.menuButton.layoutParams.width = tvDp(40)
+        binding.menuButton.layoutParams.height = tvDp(40)
+        binding.menuButton.setPadding(tvDp(8), tvDp(8), tvDp(8), tvDp(8))
+        binding.bellButton.layoutParams.width = tvDp(40)
+        binding.bellButton.layoutParams.height = tvDp(40)
+        binding.bellButton.setPadding(tvDp(8), tvDp(8), tvDp(8), tvDp(8))
+        binding.bellWrap.layoutParams.width = tvDp(40)
+        binding.bellWrap.layoutParams.height = tvDp(40)
+        binding.headerLogoWrap.layoutParams.height = tvDp(36)
+        binding.headerLogoImage.layoutParams.width = tvDp(104)
+        binding.headerLogoImage.layoutParams.height = tvDp(28)
+        // Search bar: taller pill, larger text.
+        binding.searchBarRow.layoutParams.height = tvDp(48)
+        binding.homeSearchInput.textSize = 13f * TvMode.SCALE
+        // List titles.
+        binding.listTitle.textSize = 22f * TvMode.SCALE
+        binding.listSubtitle.textSize = 11f * TvMode.SCALE
+        // Bottom nav: taller bar, bigger icons and labels.
+        binding.bottomNav.layoutParams.height = tvDp(58)
+        binding.bottomNav.itemIconSize = tvDp(24)
+        binding.bottomNav.setItemTextAppearanceActive(R.style.TvBottomNavLabel)
+        binding.bottomNav.setItemTextAppearanceInactive(R.style.TvBottomNavLabel)
+        // Drawer: wider panel, larger item text/icons, and the
+        // orange focus ring on D-pad focus.
+        binding.navView.layoutParams.width = tvDp(280)
+        binding.navView.setItemTextAppearance(R.style.TvDrawerItemText)
+        binding.navView.itemIconSize = tvDp(24)
+        binding.navView.itemBackground =
+            ContextCompat.getDrawable(this, R.drawable.bg_nav_item_tv)
+        // Drawer header: roomier padding, bigger logo and labels.
+        val header = binding.navView.getHeaderView(0)
+        header.setPadding(tvDp(24), tvDp(24), tvDp(24), tvDp(24))
+        header.findViewById<FrameLayout>(R.id.drawerLogoWrap)
+            .layoutParams.height = tvDp(36)
+        val drawerLogo = header.findViewById<ImageView>(R.id.drawerLogoImage)
+        drawerLogo.layoutParams.width = tvDp(104)
+        drawerLogo.layoutParams.height = tvDp(28)
+        header.findViewById<TextView>(R.id.drawerTagline).textSize = 10f * TvMode.SCALE
+        header.findViewById<TextView>(R.id.headerVersion).textSize = 11f * TvMode.SCALE
+        // Splash logo, shown briefly at launch.
+        binding.splashLogo.layoutParams.width = tvDp(240)
+        binding.splashLogo.layoutParams.height = tvDp(80)
+        // List breathing room at the bottom.
+        binding.homeRecyclerView.setPadding(0, 0, 0, tvDp(16))
     }
 
     private fun loadListChannels() {
@@ -725,9 +839,11 @@ class MainActivity : AppCompatActivity() {
         }
         setupNativeHome()
         setupLists()
+        applyTvMode()
 
         // Native drawer menu, Sportzfy-style.
         binding.navView.menu.findItem(R.id.drawer_floating).isChecked = floatingEnabled()
+        setupTvModeSwitch()
         // App info items start from the cache (hidden when nothing is
         // cached yet) and refresh from the feed without blocking the
         // home feed load below.
@@ -739,6 +855,12 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.drawer_network_stream -> {
                     startActivity(Intent(this, NetworkStreamActivity::class.java))
+                    true
+                }
+                R.id.drawer_tv_mode_switch -> {
+                    // Row tap toggles the switch; its listener
+                    // persists the flag and recreates the activity.
+                    tvModeSwitch?.toggle()
                     true
                 }
                 R.id.drawer_tv_mode -> {
