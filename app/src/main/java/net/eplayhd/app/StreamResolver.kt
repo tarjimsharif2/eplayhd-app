@@ -32,11 +32,28 @@ data class FeedServerInfo(
     val drmPresent: Boolean
 )
 
+/**
+ * One ClearKey (kid, key) pair read from a JSON entry, memory-only.
+ * The byte arrays are the raw 16-byte values; they are never
+ * logged, persisted, or written anywhere — they travel only into
+ * MediaDrm via the local DRM callback, and die with the playback
+ * attempt that carries them.
+ */
+data class JsonClearKey(val kid: ByteArray, val key: ByteArray)
+
 data class PlaybackAttempt(
     val url: String,
     val headers: Map<String, String>,
     val mimeType: String?,
     val label: String,
+    /**
+     * ClearKey pairs carried by the JSON entry itself
+     * (memory-only), or empty when the entry carries no usable
+     * pair. Present only when the entry's key material validated
+     * (16-byte hex kid + key); the pairs go only into MediaDrm
+     * via the local callback, never to a network license call.
+     */
+    val jsonClearKeys: List<JsonClearKey> = emptyList(),
     /**
      * Protected ClearKey license endpoint for this attempt, or null
      * for unencrypted attempts. Set ONLY when the JSON entry
