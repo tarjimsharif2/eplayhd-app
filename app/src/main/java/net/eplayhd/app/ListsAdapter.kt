@@ -53,6 +53,16 @@ class ListsAdapter(
     private var visibleChannels: List<ListChannel> = emptyList()
     private var visibleTournaments: List<ListTournament> = emptyList()
 
+    // Whole-app TV Mode: scaled text/tiles + focus rings. Set by
+    // MainActivity before the adapter is attached.
+    private var tvMode: Boolean = false
+
+    fun setTvMode(enabled: Boolean) {
+        if (tvMode == enabled) return
+        tvMode = enabled
+        notifyDataSetChanged()
+    }
+
     fun setKind(newKind: String, grid: Boolean) {
         kind = newKind
         gridMode = grid
@@ -192,6 +202,10 @@ class ListsAdapter(
                 subtitleText.visibility = View.VISIBLE
                 subtitleText.text = ch.description
             }
+            // TV Mode: bigger tile, scaled text, orange focus ring.
+            TvMode.resizeSquare(tile, 56)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
     }
 
@@ -244,6 +258,10 @@ class ListsAdapter(
             sportText.text = sportLabel
             sportText.visibility = if (sportLabel.isBlank()) View.GONE else View.VISIBLE
             liveBadge.visibility = if (t.hasLive) View.VISIBLE else View.GONE
+            // TV Mode: bigger tile, scaled text, orange focus ring.
+            TvMode.resizeSquare(tile, 48)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
     }
 
@@ -276,6 +294,10 @@ class ListsAdapter(
             channel = ch
             ImageLoader.load(ch.logoUrl, logo, fallback, ch.initials)
             nameText.text = ch.name
+            // TV Mode: taller tile, scaled text, orange focus ring.
+            TvMode.resizeHeight(tile, 96)
+            TvMode.applyTextSizes(itemView, tvMode)
+            TvMode.applyFocusRing(itemView, 16)
         }
     }
 
@@ -283,6 +305,7 @@ class ListsAdapter(
         private val text: TextView = view.findViewById(R.id.emptyText)
         fun bind(message: String) {
             text.text = message
+            TvMode.scaleTextSizes(itemView)
         }
     }
 }
