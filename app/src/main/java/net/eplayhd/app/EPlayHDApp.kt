@@ -24,8 +24,9 @@ class EPlayHDApp : Application() {
             // Everyone gets general announcements; match alerts are
             // sent to individual tokens from the admin panel.
             FirebaseMessaging.getInstance().subscribeToTopic("all")
-        } catch (e: Exception) {
-            Log.w("EPlayHD", "Firebase unavailable (template config?), push disabled: ${e.message}")
+        } catch (_: Exception) {
+            // Never log the exception detail.
+            Log.w("EPlayHD", "Firebase unavailable, push disabled")
         }
     }
 }
