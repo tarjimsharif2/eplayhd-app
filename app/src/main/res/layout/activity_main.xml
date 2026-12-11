@@ -11,9 +11,9 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Shared Stitch header: round menu button, red live_tv tile +
-             ePlay + orange HD chip, round bell with orange dot, then the
-             pill search bar. The same header serves Home, Channels,
+        <!-- Shared Stitch header: round menu button, the ePlayHD logo
+             artwork in a white chip, round bell with orange dot, then
+             the pill search bar. The same header serves Home, Channels,
              Tournaments and TV Mode; the search filters the visible
              screen (feed refetch on Home, local filter on lists). -->
         <LinearLayout
@@ -40,42 +40,21 @@
                     android:src="@drawable/ic_nav_menu" />
 
                 <FrameLayout
-                    android:layout_width="36dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="36dp"
                     android:layout_marginStart="12dp"
-                    android:background="@drawable/bg_logo_tile">
+                    android:background="@drawable/bg_header_logo_chip"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp">
 
                     <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="104dp"
+                        android:layout_height="28dp"
                         android:layout_gravity="center"
                         android:contentDescription="ePlayHD"
-                        android:src="@drawable/ic_live_tv" />
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/app_logo" />
                 </FrameLayout>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:letterSpacing="-0.01"
-                    android:text="ePlay"
-                    android:textColor="@color/text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/bg_hd_chip"
-                    android:paddingStart="5dp"
-                    android:paddingTop="2dp"
-                    android:paddingEnd="5dp"
-                    android:paddingBottom="2dp"
-                    android:text="HD"
-                    android:textColor="@color/on_primary"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
 
                 <View
                     android:layout_width="0dp"
@@ -422,8 +401,9 @@
             </LinearLayout>
 
             <!-- Branded splash shown until the site first loads:
-                 TV logo, name, tagline and a loading bar, so the
-                 launch never shows a bare black screen. -->
+                 the ePlayHD logo artwork in a white card, tagline and
+                 a loading bar, so the launch never shows a bare black
+                 screen. -->
             <LinearLayout
                 android:id="@+id/splashOverlay"
                 android:layout_width="match_parent"
@@ -432,20 +412,22 @@
                 android:gravity="center"
                 android:orientation="vertical">
 
-                <ImageView
-                    android:layout_width="128dp"
-                    android:layout_height="128dp"
-                    android:contentDescription="ePlayHD logo"
-                    android:src="@drawable/ic_tv_logo" />
-
-                <TextView
+                <FrameLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="ePlayHD"
-                    android:textColor="@color/text_primary"
-                    android:textSize="26sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/bg_logo_card"
+                    android:paddingStart="20dp"
+                    android:paddingTop="14dp"
+                    android:paddingEnd="20dp"
+                    android:paddingBottom="14dp">
+
+                    <ImageView
+                        android:layout_width="240dp"
+                        android:layout_height="80dp"
+                        android:contentDescription="ePlayHD logo"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/app_logo" />
+                </FrameLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
