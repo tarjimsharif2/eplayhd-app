@@ -1154,9 +1154,10 @@ class StreamPlayerActivity : AppCompatActivity() {
      * pages take the flat-JSON path instead (see
      * resolveFlatJsonAttempts). Returns empty on every failure
      * (unsupported host, fetch/parse failure, no match/server,
-     * guarded server, unplayable entry) so the caller always falls
-     * back to HTML extraction. Never throws. No secret value is
-     * ever read, stored, or logged here.
+     * cookie-carrying server, unplayable entry) so the caller
+     * always falls back to HTML extraction. Never throws. Cookie
+     * values are never read; ClearKey key values are read ONLY
+     * into the in-memory DRM path (never logged, never stored).
      */
     private fun resolveJsonAttempts(pageUrl: String): List<PlaybackAttempt> {
         val flatApiUrl = StreamResolver.flatMatchJsonUrl(pageUrl)
@@ -1204,12 +1205,13 @@ class StreamPlayerActivity : AppCompatActivity() {
                 }
             }
             val targetObj = target ?: return emptyList()
-            // SECRET GUARD: protected material skips the server
-            // entirely (falls through to HTML extraction). The guard
-            // inspects key presence + non-emptiness only; values are
-            // never read, stored, or logged.
-            if (hasProtectedMaterial(targetObj)) {
-                Log.w("EPlayHD", "json server skipped: protected material")
+            // COOKIE GUARD: cookie material skips the server
+            // entirely (falls through to HTML extraction) — cookie
+            // values are never ingested. ClearKey key material does
+            // NOT skip: it is extracted in buildJsonAttempt and
+            // used only by the in-memory DRM path.
+            if (hasCookieMaterial(targetObj)) {
+                Log.w("EPlayHD", "json server skipped: cookie material")
                 return emptyList()
             }
             if (targetObj.optString("type", "").equals("iframe", ignoreCase = true)) return emptyList()
@@ -1233,12 +1235,13 @@ class StreamPlayerActivity : AppCompatActivity() {
      * entry by EXACT playerUrl equality first, then by the
      * (match, server) / (m, s) query-param pair, and build ONE
      * direct attempt from the entry's streamUrl + whitelisted
-     * headers. Same guards as the cricfoots path: protected
-     * material skips the entry, and only .m3u8/.mpd streamUrls
-     * play (page-typed streamUrls are skipped). Returns empty on
-     * every failure so the caller falls back to HTML extraction.
-     * Never throws. No secret value is ever read, stored, or
-     * logged here.
+     * headers. Same guard as the cricfoots path: cookie material
+     * skips the entry, and only .m3u8/.mpd streamUrls play
+     * (page-typed streamUrls are skipped). Returns empty on every
+     * failure so the caller falls back to HTML extraction. Never
+     * throws. Cookie values are never read; ClearKey key values
+     * are read ONLY into the in-memory DRM path (never logged,
+     * never stored).
      */
     private fun resolveFlatJsonAttempts(pageUrl: String, apiUrl: String): List<PlaybackAttempt> {
         return try {
@@ -1272,13 +1275,13 @@ class StreamPlayerActivity : AppCompatActivity() {
                 }
             }
             val targetObj = target ?: return emptyList()
-            // SECRET GUARD: same rule as the cricfoots path —
-            // protected material skips the entry entirely (falls
-            // through to HTML extraction). The guard inspects key
-            // presence + non-emptiness only; values are never read,
-            // stored, or logged.
-            if (hasProtectedMaterial(targetObj)) {
-                Log.w("EPlayHD", "json server skipped: protected material")
+            // COOKIE GUARD: same rule as the cricfoots path —
+            // cookie material skips the entry entirely (falls
+            // through to HTML extraction). Cookie values are never
+            // read; ClearKey key material is extracted in
+            // buildJsonAttempt for the in-memory DRM path.
+            if (hasCookieMaterial(targetObj)) {
+                Log.w("EPlayHD", "json server skipped: cookie material")
                 return emptyList()
             }
             if (targetObj.optString("type", "").equals("iframe", ignoreCase = true)) return emptyList()
@@ -1299,7 +1302,7 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     /**
      * License URL for a metadata-only ClearKey entry, or null.
-     * Callers must run hasProtectedMaterial() first: this helper
+     * Callers must run hasCookieMaterial() first: this helper
      * only reads the drm TYPE marker, never key material. Null
      * means "not a ClearKey entry" — the attempt plays without
      * DRM, exactly as before.
@@ -1312,9 +1315,12 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     /**
-     * ONE attempt from a guard-passed JSON entry. Attaches the
-     * protected ClearKey license URL (+ memory-only token) when
-     * the entry carries ClearKey metadata without key material.
+     * ONE attempt from a guard-passed JSON entry. JSON-carried
+     * ClearKey pairs win: when the entry holds usable key
+     * material, the attempt carries it (memory-only) and no
+     * network license call is needed. Without usable JSON keys,
+     * the protected ClearKey license URL (+ memory-only token)
+     * is attached for metadata-only entries, exactly as before.
      * Runs on the resolver background thread; the token fetch is
      * a short blocking call that fails closed to null.
      */
@@ -1324,7 +1330,8 @@ class StreamPlayerActivity : AppCompatActivity() {
         direct: DirectInfo,
         streamUrl: String
     ): List<PlaybackAttempt> {
-        val licenseUrl = clearKeyLicense(pageUrl, targetObj)
+        val jsonKeys = extractJsonClearKeys(targetObj)
+        val licenseUrl = if (jsonKeys.isEmpty()) clearKeyLicense(pageUrl, targetObj) else null
         val token = licenseUrl?.let { LicenseTokenProvider.token(this) }
         return listOf(
             PlaybackAttempt(
@@ -1333,7 +1340,8 @@ class StreamPlayerActivity : AppCompatActivity() {
                 mimeType = StreamResolver.mimeTypeFor(streamUrl),
                 label = "JSON",
                 drmLicenseUrl = licenseUrl,
-                drmToken = token
+                drmToken = token,
+                jsonClearKeys = jsonKeys
             )
         )
     }
@@ -1374,8 +1382,18 @@ class StreamPlayerActivity : AppCompatActivity() {
      * Inspects key PRESENCE + non-emptiness only — values are
      * never read into a variable, stored, or logged.
      */
-    private fun hasProtectedMaterial(serverObj: JSONObject): Boolean {
-        if (nonBlankJsonField(serverObj, "drmKey")) return true
+    /**
+     * COOKIE GUARD. True only when the entry carries cookie
+     * material — a cookie/cookies field, a Cookie header, or a
+     * drm object holding an unrecognised non-blank field. Cookie
+     * values are never ingested: a guarded entry skips the
+     * server entirely. ClearKey key material (drmKey,
+     * drm.clearKeys) does NOT guard: it is extracted separately
+     * by extractJsonClearKeys for the in-memory DRM path. Any
+     * other unrecognised drm field still guards (fail closed),
+     * so unknown key shapes never reach playback.
+     */
+    private fun hasCookieMaterial(serverObj: JSONObject): Boolean {
         if (nonBlankJsonField(serverObj, "cookie") || nonBlankJsonField(serverObj, "cookies")) return true
         val headersObj = serverObj.optJSONObject("headers")
         if (headersObj != null) {
@@ -1396,9 +1414,11 @@ class StreamPlayerActivity : AppCompatActivity() {
                     val norm = key.lowercase().replace("_", "").replace("-", "")
                     // Metadata markers only: scheme/type name the DRM
                     // system, licenseUrl/keyId name where / which key
-                    // — none of them carries key material.
+                    // — none of them carries key material. clearKeys
+                    // is the JSON-carried ClearKey key map: it does
+                    // not guard (see extractJsonClearKeys).
                     if (norm == "scheme" || norm == "licenseurl" || norm == "type" ||
-                        norm == "keyid" || norm == "kid"
+                        norm == "keyid" || norm == "kid" || norm == "clearkeys"
                     ) continue
                     if (nonBlankJsonField(drm, key)) {
                         guarded = true
@@ -1411,6 +1431,66 @@ class StreamPlayerActivity : AppCompatActivity() {
             is String -> drm.isNotBlank() &&
                 drm.lowercase() !in setOf("widevine", "playready", "fairplay", "clearkey")
             else -> true // Unexpected shape: fail closed.
+        }
+    }
+
+    /**
+     * ClearKey pairs carried by one JSON entry, validated
+     * strictly: drm.clearKeys {kidHex: keyHex} and/or drmKey
+     * '{"keyId":hex,"key":hex}'. A pair is usable only when
+     * BOTH hex strings decode to exactly 16 bytes; malformed
+     * pairs are skipped. Returns empty when the entry carries
+     * no usable pair. Values are read ONLY into this in-memory
+     * list for the DRM session — never logged, never persisted.
+     */
+    private fun extractJsonClearKeys(serverObj: JSONObject): List<JsonClearKey> {
+        val pairs = LinkedHashMap<String, JsonClearKey>()
+        val drm = serverObj.optJSONObject("drm")
+        val clearKeys = drm?.optJSONObject("clearKeys")
+        if (clearKeys != null) {
+            val kids = clearKeys.keys()
+            while (kids.hasNext()) {
+                val kidHex = kids.next()
+                val keyHex = clearKeys.opt(kidHex)
+                if (keyHex is String) {
+                    val kid = hexTo16Bytes(kidHex)
+                    val key = hexTo16Bytes(keyHex)
+                    if (kid != null && key != null) {
+                        pairs[kidHex.lowercase()] = JsonClearKey(kid, key)
+                    }
+                }
+            }
+        }
+        val drmKeyRaw = serverObj.opt("drmKey")
+        if (drmKeyRaw is String && drmKeyRaw.isNotBlank()) {
+            try {
+                val parsed = JSONObject(drmKeyRaw)
+                val kid = hexTo16Bytes(parsed.optString("keyId", ""))
+                val key = hexTo16Bytes(parsed.optString("key", ""))
+                if (kid != null && key != null) {
+                    pairs[parsed.optString("keyId", "").lowercase()] = JsonClearKey(kid, key)
+                }
+            } catch (_: Exception) {
+                // Malformed drmKey: no usable pair; the attempt
+                // falls through to the license-URL path as before.
+            }
+        }
+        return ArrayList(pairs.values)
+    }
+
+    /** Exactly 16 bytes from an even-length hex string, or null. */
+    private fun hexTo16Bytes(hex: String): ByteArray? {
+        val clean = hex.trim()
+        if (clean.length != 32) return null
+        if (!clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        return try {
+            val out = ByteArray(16)
+            for (i in 0 until 16) {
+                out[i] = clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            out
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1529,33 +1609,61 @@ class StreamPlayerActivity : AppCompatActivity() {
             DefaultHttpDataSource.Factory().setUserAgent(effectiveUa)
                 .setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
-        val exoPlayer = if (attempt.drmLicenseUrl != null) {
-            // Protected ClearKey: the license response goes
-            // straight into MediaDrm; key values never enter app
-            // code. The short-lived token travels only as a
-            // key-request header, and only when one was issued.
-            val drmCallback = HttpMediaDrmCallback(attempt.drmLicenseUrl, httpFactory)
-            attempt.drmToken?.takeIf { it.isNotBlank() }?.let {
-                drmCallback.setKeyRequestProperty("X-License-Token", it)
+        val exoPlayer = when {
+            attempt.jsonClearKeys.isNotEmpty() -> {
+                // JSON-carried ClearKey: the pairs come from the
+                // JSON entry itself (memory-only) and are answered
+                // locally — no network license call, no token. Key
+                // values go only into MediaDrm via the callback
+                // and die with the player on releasePlayer().
+                val drmManager = DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID) {
+                        FrameworkMediaDrm.newInstance(C.CLEARKEY_UUID)
+                    }
+                    .build(JsonClearKeyCallback(attempt.jsonClearKeys))
+                ExoPlayer.Builder(this).setMediaSourceFactory(
+                    DefaultMediaSourceFactory(this)
+                        .setDataSourceFactory(httpFactory)
+                        .setDrmSessionManagerProvider { drmManager }
+                ).build()
             }
-            val drmManager = DefaultDrmSessionManager.Builder()
-                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID) {
-                    FrameworkMediaDrm.newInstance(C.CLEARKEY_UUID)
+            attempt.drmLicenseUrl != null -> {
+                // Protected ClearKey: the license response goes
+                // straight into MediaDrm; key values never enter app
+                // code. The short-lived token travels only as a
+                // key-request header, and only when one was issued.
+                val drmCallback = HttpMediaDrmCallback(attempt.drmLicenseUrl, httpFactory)
+                attempt.drmToken?.takeIf { it.isNotBlank() }?.let {
+                    drmCallback.setKeyRequestProperty("X-License-Token", it)
                 }
-                .build(drmCallback)
-            ExoPlayer.Builder(this).setMediaSourceFactory(
-                DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(httpFactory)
-                    .setDrmSessionManagerProvider { drmManager }
-            ).build()
-        } else {
-            ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
+                val drmManager = DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID) {
+                        FrameworkMediaDrm.newInstance(C.CLEARKEY_UUID)
+                    }
+                    .build(drmCallback)
+                ExoPlayer.Builder(this).setMediaSourceFactory(
+                    DefaultMediaSourceFactory(this)
+                        .setDataSourceFactory(httpFactory)
+                        .setDrmSessionManagerProvider { drmManager }
+                ).build()
+            }
+            else -> {
+                ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
+            }
         }
         // No explicit MIME type: let ExoPlayer infer from the URL, exactly
         // like PlayerActivity (Network Stream) does. The explicit
         // "application/x-mpegURL" path stalled at Buffering on a stream
         // that plays in NS Player and in PlayerActivity.
-        if (attempt.drmLicenseUrl != null) {
+        if (attempt.jsonClearKeys.isNotEmpty()) {
+            // No license URI: the local callback answers key
+            // requests from the in-memory pairs; nothing is
+            // fetched for the license.
+            val drmConfig = MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build()
+            exoPlayer.setMediaItem(
+                MediaItem.Builder().setUri(attempt.url).setDrmConfiguration(drmConfig).build()
+            )
+        } else if (attempt.drmLicenseUrl != null) {
             val drmConfig = MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID)
                 .setLicenseUri(attempt.drmLicenseUrl).build()
             exoPlayer.setMediaItem(
