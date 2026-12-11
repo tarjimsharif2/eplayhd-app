@@ -240,7 +240,7 @@ object MatchDetailFeed {
             val url = try {
                 CaptureGuard.check(context)
                 val encoded = URLEncoder.encode(slug, "UTF-8")
-                val json = getJson(context, Api.FEED_URL + "tournament.php?slug=" + encoded)
+                val json = getJson(context, ServerConfig.resolveFeedUrl(context) + "tournament.php?slug=" + encoded)
                 json.optJSONObject("tournament")?.optString("web_url")?.takeIf { it.isNotBlank() }
             } catch (e: Exception) {
                 Log.w("EPlayHD", "tournament url fetch failed")
@@ -255,7 +255,7 @@ object MatchDetailFeed {
     private fun fetchDetailSync(context: Context, slug: String): MatchDetailData {
         CaptureGuard.check(context)
         val encoded = URLEncoder.encode(slug, "UTF-8")
-        val json = getJson(context, Api.FEED_URL + "match.php?slug=" + encoded)
+        val json = getJson(context, ServerConfig.resolveFeedUrl(context) + "match.php?slug=" + encoded)
         val matchObj = json.optJSONObject("match") ?: JSONObject()
         val match = HomeFeed.parseMatch(matchObj)
         return MatchDetailData(
@@ -279,7 +279,7 @@ object MatchDetailFeed {
     private fun fetchPollSync(context: Context, matchId: String): PollData {
         CaptureGuard.check(context)
         val encoded = URLEncoder.encode(matchId, "UTF-8")
-        val json = getJson(context, Api.FEED_URL + "poll.php?id=" + encoded)
+        val json = getJson(context, ServerConfig.resolveFeedUrl(context) + "poll.php?id=" + encoded)
         val m = json.optJSONObject("match") ?: JSONObject()
         val goalsAArr = m.optJSONArray("goals_team_a_list") ?: JSONArray()
         val goalsBArr = m.optJSONArray("goals_team_b_list") ?: JSONArray()
@@ -316,7 +316,7 @@ object MatchDetailFeed {
         val encoded = URLEncoder.encode(slug, "UTF-8")
         val json = getJson(
             context,
-            Api.FEED_URL + "match-servers.php?kind=match&slug=" + encoded
+            ServerConfig.resolveFeedUrl(context) + "match-servers.php?kind=match&slug=" + encoded
         )
         val list = ArrayList<FeedServerInfo>()
         val arr = json.optJSONArray("servers") ?: JSONArray()
