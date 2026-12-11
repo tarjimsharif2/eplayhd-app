@@ -70,8 +70,9 @@ object AppUpdate {
                     }
                     builder.show()
                 }
-            } catch (e: Exception) {
-                Log.w("EPlayHD", "update check failed: ${e.message}")
+            } catch (_: Exception) {
+                // Never log the exception: its message can embed a URL.
+                Log.w("EPlayHD", "update check failed")
             }
         }.start()
     }
