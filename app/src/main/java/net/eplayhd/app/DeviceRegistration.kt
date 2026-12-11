@@ -54,8 +54,9 @@ object DeviceRegistration {
                 val code = conn.responseCode
                 if (code !in 200..299) Log.w("EPlayHD", "device register HTTP $code")
                 conn.disconnect()
-            } catch (e: Exception) {
-                Log.w("EPlayHD", "device register failed: ${e.message}")
+            } catch (_: Exception) {
+                // Never log the exception: its message can embed a URL.
+                Log.w("EPlayHD", "device register failed")
             }
         }.start()
     }
