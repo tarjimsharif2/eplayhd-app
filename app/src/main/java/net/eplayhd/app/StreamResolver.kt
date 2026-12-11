@@ -173,6 +173,112 @@ object StreamResolver {
     }
 
     /**
+     * Slug helper mirroring the cricfoots page's own createSlug JS
+     * (verified from the saved page HTML): lowercase, every run of
+     * [^a-z0-9] becomes '-', leading/trailing '-' trimmed. Empty
+     * input yields "".
+     */
+    fun createSlug(text: String): String =
+        text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+
+    /** Match slug exactly as the page derives it: createSlug(home + "-vs-" + away). */
+    fun matchSlugFor(homeTeam: String, awayTeam: String): String =
+        createSlug(
+            homeTeam.ifEmpty { "unknown" } + "-vs-" + awayTeam.ifEmpty { "unknown" }
+        )
+
+    /** Base slug for one JSON server entry: createSlug(name || title), or "server". */
+    fun serverBaseSlug(name: String, title: String): String =
+        createSlug(name.ifEmpty { title }.ifEmpty { "server" }).ifEmpty { "server" }
+
+    /**
+     * Server-slug dedupe mirroring the page's getServerSlugs: the
+     * first use of a base slug keeps it; later duplicates get
+     * "-2", "-3", ... in encounter order.
+     */
+    fun uniqueServerSlug(baseSlug: String, usedSlugs: MutableSet<String>): String {
+        if (usedSlugs.add(baseSlug)) return baseSlug
+        var n = 2
+        while (true) {
+            val candidate = "$baseSlug-$n"
+            if (usedSlugs.add(candidate)) return candidate
+            n++
+        }
+    }
+
+    /** True only for cricfoots.com hosts (apex or any subdomain). */
+    fun isCricfootsHost(pageUrl: String): Boolean {
+        val host = try {
+            java.net.URL(pageUrl).host.lowercase()
+        } catch (_: Exception) {
+            return false
+        }
+        return host == "cricfoots.com" || host.endsWith(".cricfoots.com")
+    }
+
+    /**
+     * Same-origin JSON-data endpoint for a cricfoots page URL
+     * (scheme + host [+ port] + "/api.php?action=matches"), or null
+     * for any other host / unparseable URL. The page's own player
+     * loads the real stream from this JSON.
+     */
+    fun cricfootsJsonUrl(pageUrl: String): String? {
+        if (!isCricfootsHost(pageUrl)) return null
+        return try {
+            val url = java.net.URL(pageUrl)
+            val port = if (url.port != -1) ":${url.port}" else ""
+            "${url.protocol}://${url.host}$port/api.php?action=matches"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * (matchSlug, serverSlug) for a cricfoots page URL, mirroring
+     * the page script: ?match= & ?server= query params when present,
+     * else the last two non-empty path segments (pretty URLs). A
+     * present param is kept; only a missing one falls back to the
+     * path. Null when neither source yields both slugs.
+     */
+    fun matchAndServerSlugs(pageUrl: String): Pair<String, String>? {
+        val url = try {
+            java.net.URL(pageUrl)
+        } catch (_: Exception) {
+            return null
+        }
+        val queryParams = LinkedHashMap<String, String>()
+        val query = url.query
+        if (!query.isNullOrEmpty()) {
+            for (part in query.split('&')) {
+                if (part.isEmpty()) continue
+                val eq = part.indexOf('=')
+                val rawKey = if (eq >= 0) part.substring(0, eq) else part
+                val rawValue = if (eq >= 0) part.substring(eq + 1) else ""
+                val key = decodeUrlComponent(rawKey)
+                if (key.isNotEmpty() && !queryParams.containsKey(key)) {
+                    queryParams[key] = decodeUrlComponent(rawValue)
+                }
+            }
+        }
+        val segments = url.path.split('/').filter { it.isNotEmpty() }.map { decodeUrlComponent(it) }
+        val matchSlug = queryParams["match"]?.takeIf { it.isNotEmpty() }
+            ?: segments.getOrNull(segments.size - 2)?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val serverSlug = queryParams["server"]?.takeIf { it.isNotEmpty() }
+            ?: segments.lastOrNull()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return Pair(matchSlug, serverSlug)
+    }
+
+    private fun decodeUrlComponent(raw: String): String {
+        return try {
+            java.net.URLDecoder.decode(raw, "UTF-8")
+        } catch (_: Exception) {
+            raw
+        }
+    }
+
+    /**
      * Extract stream URLs from fetched page HTML, mirroring the
      * website proxy's extraction (proxy.php / player.js): quoted
      * http(s) URLs ending .m3u8/.mpd, plus atob("...") base64
