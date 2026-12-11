@@ -1,6 +1,8 @@
 package net.eplayhd.app
 
+import android.animation.Keyframe
 import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
@@ -16,6 +18,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -444,6 +447,7 @@ class HomeAdapter(
         if (holder is BannerViewHolder) holder.stopAutoAdvance()
         if (holder is ChannelViewHolder) holder.stopPulse()
         if (holder is MatchViewHolder) holder.stopBadgeAnimation()
+        if (holder is MatchViewHolder) holder.stopTossAnimation()
     }
 
     override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
@@ -1084,7 +1088,9 @@ class HomeAdapter(
         private val scorersA: LinearLayout = view.findViewById(R.id.scorersA)
         private val scorersB: LinearLayout = view.findViewById(R.id.scorersB)
         private val inningsContainer: LinearLayout = view.findViewById(R.id.inningsContainer)
-        private val tossText: TextView = view.findViewById(R.id.tossText)
+        private val tossText: LinearLayout = view.findViewById(R.id.tossText)
+        private val tossCoin: TextView = view.findViewById(R.id.tossCoin)
+        private val tossLabel: TextView = view.findViewById(R.id.tossLabel)
         private val resultText: TextView = view.findViewById(R.id.resultText)
         private val venueRow: LinearLayout = view.findViewById(R.id.venueRow)
         private val venueText: TextView = view.findViewById(R.id.venueText)
@@ -1092,6 +1098,8 @@ class HomeAdapter(
 
         private var match: FeedMatch? = null
         private var badgePulse: ObjectAnimator? = null
+        private var tossCoinFlip: ObjectAnimator? = null
+        private var tossWasVisible = false
 
         init {
             view.background = roundedBg(
@@ -1367,12 +1375,27 @@ class HomeAdapter(
                 inningsContainer.visibility = View.GONE
             }
 
-            // Toss line (cricket only, site rule).
+            // Toss line (cricket only, site rule): gold coin carrying
+            // the decision symbol on its face + orange label. Symbol
+            // follows the DECISION, not the team: bat -> cricket
+            // bat-and-ball (U+1F3CF), bowl -> softball (U+1F94E).
+            // Only the coin flips, like the website's
+            // animate-coin-flip; the text stays still. The flip starts
+            // once on the GONE -> VISIBLE transition; rebinds while
+            // visible never restart it, and hiding stops it.
             if (m.isCricket && m.tossWinnerName.isNotBlank() && m.tossDecision.isNotBlank()) {
-                tossText.visibility = View.VISIBLE
-                val decision = if (m.tossDecision.equals("bat", ignoreCase = true)) "Bat" else "Bowl"
-                tossText.text = "${m.tossWinnerName} elected to $decision"
+                val isBat = m.tossDecision.equals("bat", ignoreCase = true)
+                val decision = if (isBat) "Bat" else "Bowl"
+                val icon = if (isBat) "\uD83C\uDFCF" else "\uD83E\uDD4E"
+                tossCoin.text = icon
+                tossLabel.text = "${m.tossWinnerName} elected to $decision"
+                if (!tossWasVisible) {
+                    tossText.visibility = View.VISIBLE
+                    startTossCoinFlip()
+                }
+                tossWasVisible = true
             } else {
+                stopTossAnimation()
                 tossText.visibility = View.GONE
             }
 
@@ -1538,6 +1561,60 @@ class HomeAdapter(
                 repeatCount = ObjectAnimator.INFINITE
                 start()
             }
+        }
+
+        /** Starts the gold-coin flip, mirroring the website's
+         * `coin-flip` keyframes (2.5s cycle, 3 spins): rotationX
+         * 0 -> 1080deg at a constant rate with a small parabolic hop
+         * (0, -3, -5, -6, -6, -5, 0dp) that rises, hangs, and lands
+         * face-up with a brief rest at the end of each cycle. The hop
+         * peaks at -6dp inside the chip's 8dp vertical padding, so
+         * the coin never crosses the chip border. The flip repeats
+         * while the chip is visible, as on the site; it is started
+         * once per appearance only, never restarted by a rebind. A
+         * 3D perspective comes from an explicit cameraDistance on
+         * the coin. */
+        private fun startTossCoinFlip() {
+            if (tossCoinFlip?.isRunning == true) return
+            tossCoin.cameraDistance = 8000f * tossCoin.resources.displayMetrics.density
+            val flip = PropertyValuesHolder.ofKeyframe("rotationX",
+                Keyframe.ofFloat(0f, 0f),
+                Keyframe.ofFloat(0.15f, 180f),
+                Keyframe.ofFloat(0.30f, 360f),
+                Keyframe.ofFloat(0.45f, 540f),
+                Keyframe.ofFloat(0.60f, 720f),
+                Keyframe.ofFloat(0.75f, 900f),
+                Keyframe.ofFloat(0.90f, 1080f),
+                Keyframe.ofFloat(1f, 1080f))
+            val bounce = PropertyValuesHolder.ofKeyframe("translationY",
+                Keyframe.ofFloat(0f, 0f),
+                Keyframe.ofFloat(0.15f, -tossCoin.dp(3).toFloat()),
+                Keyframe.ofFloat(0.30f, -tossCoin.dp(5).toFloat()),
+                Keyframe.ofFloat(0.45f, -tossCoin.dp(6).toFloat()),
+                Keyframe.ofFloat(0.60f, -tossCoin.dp(6).toFloat()),
+                Keyframe.ofFloat(0.75f, -tossCoin.dp(5).toFloat()),
+                Keyframe.ofFloat(0.90f, 0f),
+                Keyframe.ofFloat(1f, 0f))
+            tossCoinFlip = ObjectAnimator.ofPropertyValuesHolder(tossCoin, flip, bounce).apply {
+                duration = 2500L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                start()
+            }
+        }
+
+        /** Cancels the coin flip and restores the coin to its resting
+         * state. Called from the toss hide branch and from
+         * onViewRecycled, so a flipping coin can never survive a
+         * rebind or leak onto a recycled card; resetting
+         * tossWasVisible here also guarantees the flip restarts
+         * cleanly on the next appearance. */
+        fun stopTossAnimation() {
+            tossCoinFlip?.cancel()
+            tossCoinFlip = null
+            tossCoin.rotationX = 0f
+            tossCoin.translationY = 0f
+            tossWasVisible = false
         }
 
         fun updateTick(nowSec: Long, secondsCounter: Int) {
