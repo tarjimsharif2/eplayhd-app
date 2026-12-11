@@ -13,6 +13,8 @@ import java.net.URL
  * checks). This lives on my.eplayhd.net, NOT on eplayhd.net: the
  * endpoints were deployed there and eplayhd.net must not be touched.
  * The WebView itself still loads https://eplayhd.net/.
+ * BASE_URL / FEED_URL below are the built-in defaults; ServerConfig
+ * is the single routing point for these URLs.
  */
 object Api {
     const val BASE_URL = "https://my.eplayhd.net/api/app/"
@@ -73,7 +75,10 @@ data class AppInfo(
  * failure, or when app_info is missing, the last cached values are
  * kept; on first run with no cache the defaults are all empty.
  * Parsing is per-field null-safe: a malformed or partial app_info
- * degrades to defaults instead of crashing.
+ * degrades to defaults instead of crashing. A top-level "feed_url"
+ * in the same response is handed to ServerConfig, which probes
+ * the candidate host before trusting it (panel-driven host switch;
+ * takes effect on the next launch).
  */
 object AppInfoStore {
 
@@ -136,7 +141,7 @@ object AppInfoStore {
     private fun fetchSync(context: Context): AppInfo {
         // Capture tools must never see the feed request.
         CaptureGuard.check(context)
-        val url = URL(Api.FEED_URL + "chrome.php")
+        val url = URL(ServerConfig.resolveFeedUrl(context) + "chrome.php")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
@@ -152,6 +157,9 @@ object AppInfoStore {
             }
             val infoObj = json.optJSONObject("app_info")
                 ?: throw IllegalStateException("app_info missing")
+            // Panel-driven feed-host switch: probe-then-trust, on a
+            // background thread, effective from the next launch.
+            ServerConfig.applyCanonicalFeedUrl(json.optString("feed_url", ""), context)
             return parse(infoObj)
         } finally {
             conn.disconnect()
