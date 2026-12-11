@@ -8,12 +8,14 @@
         <item name="android:navigationBarColor">@color/surface_container_lowest</item>
     </style>
 
-    <!-- Launch splash: dark background with the TV logo, shown by the
-         system from tap until the first frame (no black flash). -->
+    <!-- Launch splash: dark background with the new ePlayHD artwork.
+         The system splash icon is the square icon mark on white (the
+         wide lockup would be cropped by the splash mask); the full
+         logo lockup appears in the in-app splash overlay below it. -->
     <style name="Theme.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_tv_logo</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/white</item>
         <item name="postSplashScreenTheme">@style/Theme.EPlayHD</item>
     </style>
 </resources>
