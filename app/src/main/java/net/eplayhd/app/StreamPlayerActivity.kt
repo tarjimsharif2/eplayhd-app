@@ -38,6 +38,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -183,6 +186,9 @@ class StreamPlayerActivity : AppCompatActivity() {
     )
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** Interval for the mid-playback capture re-check. */
+    private val captureRecheckMs = 10_000L
+
     private val hideControlsRunnable = Runnable {
         if (!locked && player?.isPlaying == true) hideControls()
     }
@@ -223,6 +229,25 @@ class StreamPlayerActivity : AppCompatActivity() {
         if (watchdogGeneration == generation && !attemptReachedReady && player != null) {
             Log.w("EPlayHD", "buffering watchdog: attempt never reached READY")
             advanceAfterError()
+        }
+    }
+
+    // Anti-capture: re-check while playing. A capture VPN enabled
+    // mid-stream stops playback instead of handing segment URLs
+    // to the interceptor. Started in playAttempt(), cancelled in
+    // releasePlayer().
+    private val captureRecheckRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            if (player == null) return
+            if (CaptureGuard.isCaptureActiveFresh(this@StreamPlayerActivity)) {
+                releasePlayer()
+                showLoadingGone()
+                showError(CaptureGuard.BLOCK_MESSAGE, showRetry = true)
+                statusText.text = "Blocked: capture tools active"
+            } else {
+                mainHandler.postDelayed(this, captureRecheckMs)
+            }
         }
     }
 
@@ -735,6 +760,8 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
         try {
             if (conn.responseCode !in 200..299) throw IllegalStateException("Feed HTTP ${conn.responseCode}")
+            // Pinned host: refuse the feed on a chain mismatch.
+            if (!Pinning.verify(conn)) throw IllegalStateException("Feed unavailable")
             val json = JSONObject(conn.inputStream.bufferedReader().readText())
             if (!json.optBoolean("success", false)) {
                 throw IllegalStateException(json.optString("error", "Feed unavailable"))
@@ -929,8 +956,10 @@ class StreamPlayerActivity : AppCompatActivity() {
      * Cricfoots-family pages resolve from the page's own JSON data
      * FIRST (the page's player loads the real stream from
      * /api.php?action=matches; the raw HTML carries no playable
-     * URL). Any JSON failure falls through to the existing HTML
-     * extraction unchanged; other hosts use HTML extraction only.
+     * URL). Foot/bokul pages resolve the same way from their own
+     * flat /match.json. Any JSON failure falls through to the
+     * existing HTML extraction unchanged; other hosts use HTML
+     * extraction only.
      */
     private fun resolvePageAttempts(server: FeedServerInfo, pageUrl: String): List<PlaybackAttempt> {
         val jsonAttempts = resolveJsonAttempts(pageUrl)
@@ -946,13 +975,17 @@ class StreamPlayerActivity : AppCompatActivity() {
      * JSON-data resolution for cricfoots.com stream pages: fetch the
      * page's own matches JSON, find the match + server by the
      * page's own slug rules, and build ONE direct attempt from the
-     * matched server's streamUrl + whitelisted headers. Returns
-     * empty on every failure (non-cricfoots host, fetch/parse
-     * failure, no match/server, guarded server, unplayable entry)
-     * so the caller always falls back to HTML extraction. Never
-     * throws. No secret value is ever read, stored, or logged here.
+     * matched server's streamUrl + whitelisted headers. Foot/bokul
+     * pages take the flat-JSON path instead (see
+     * resolveFlatJsonAttempts). Returns empty on every failure
+     * (unsupported host, fetch/parse failure, no match/server,
+     * guarded server, unplayable entry) so the caller always falls
+     * back to HTML extraction. Never throws. No secret value is
+     * ever read, stored, or logged here.
      */
     private fun resolveJsonAttempts(pageUrl: String): List<PlaybackAttempt> {
+        val flatApiUrl = StreamResolver.flatMatchJsonUrl(pageUrl)
+        if (flatApiUrl != null) return resolveFlatJsonAttempts(pageUrl, flatApiUrl)
         val apiUrl = StreamResolver.cricfootsJsonUrl(pageUrl) ?: return emptyList()
         val (matchSlug, serverSlug) = StreamResolver.matchAndServerSlugs(pageUrl) ?: return emptyList()
         return try {
@@ -1013,17 +1046,121 @@ class StreamPlayerActivity : AppCompatActivity() {
                 streamUrl,
                 jsonHeaders(targetObj.optJSONObject("headers"))
             )
-            listOf(
-                PlaybackAttempt(
-                    url = streamUrl,
-                    headers = StreamResolver.headersFor(direct, pageUrl, streamUrl),
-                    mimeType = StreamResolver.mimeTypeFor(streamUrl),
-                    label = "JSON"
-                )
-            )
+            buildJsonAttempt(pageUrl, targetObj, direct, streamUrl)
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * JSON-data resolution for foot.eplayhd.net / bok.eplayhd.net
+     * player pages: fetch the host's flat /match.json, find the
+     * entry by EXACT playerUrl equality first, then by the
+     * (match, server) / (m, s) query-param pair, and build ONE
+     * direct attempt from the entry's streamUrl + whitelisted
+     * headers. Same guards as the cricfoots path: protected
+     * material skips the entry, and only .m3u8/.mpd streamUrls
+     * play (page-typed streamUrls are skipped). Returns empty on
+     * every failure so the caller falls back to HTML extraction.
+     * Never throws. No secret value is ever read, stored, or
+     * logged here.
+     */
+    private fun resolveFlatJsonAttempts(pageUrl: String, apiUrl: String): List<PlaybackAttempt> {
+        return try {
+            val text = fetchJsonText(apiUrl)
+            if (text.isBlank()) return emptyList()
+            val matches = JSONObject(text).optJSONArray("matches") ?: return emptyList()
+            // 1) Exact playerUrl equality with the feed page URL.
+            var target: JSONObject? = null
+            for (i in 0 until matches.length()) {
+                val e = matches.optJSONObject(i) ?: continue
+                if (e.optString("playerUrl", "").trim() == pageUrl.trim()) {
+                    target = e
+                    break
+                }
+            }
+            // 2) Fallback: the entry playerUrl's query-param pair
+            // must equal the page URL's pair (foot ?match= &
+            // ?server=, bokul ?m= & ?s=).
+            if (target == null) {
+                val (matchKey, serverKey) = StreamResolver.flatMatchKeys(pageUrl) ?: return emptyList()
+                val pageParams = StreamResolver.queryParamsOf(pageUrl)
+                val wantMatch = pageParams[matchKey]?.takeIf { it.isNotEmpty() } ?: return emptyList()
+                val wantServer = pageParams[serverKey]?.takeIf { it.isNotEmpty() } ?: return emptyList()
+                for (i in 0 until matches.length()) {
+                    val e = matches.optJSONObject(i) ?: continue
+                    val entryParams = StreamResolver.queryParamsOf(e.optString("playerUrl", ""))
+                    if (entryParams[matchKey] == wantMatch && entryParams[serverKey] == wantServer) {
+                        target = e
+                        break
+                    }
+                }
+            }
+            val targetObj = target ?: return emptyList()
+            // SECRET GUARD: same rule as the cricfoots path —
+            // protected material skips the entry entirely (falls
+            // through to HTML extraction). The guard inspects key
+            // presence + non-emptiness only; values are never read,
+            // stored, or logged.
+            if (hasProtectedMaterial(targetObj)) {
+                Log.w("EPlayHD", "json server skipped: protected material")
+                return emptyList()
+            }
+            if (targetObj.optString("type", "").equals("iframe", ignoreCase = true)) return emptyList()
+            val streamUrl = targetObj.optString("streamUrl", "").trim()
+            if (streamUrl.isBlank()) return emptyList()
+            val lower = streamUrl.lowercase()
+            if (!lower.contains(".m3u8") && !lower.contains(".mpd")) return emptyList()
+            val direct = DirectInfo(
+                streamUrl,
+                jsonHeaders(targetObj.optJSONObject("headers"))
+            )
+            buildJsonAttempt(pageUrl, targetObj, direct, streamUrl)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+
+    /**
+     * License URL for a metadata-only ClearKey entry, or null.
+     * Callers must run hasProtectedMaterial() first: this helper
+     * only reads the drm TYPE marker, never key material. Null
+     * means "not a ClearKey entry" — the attempt plays without
+     * DRM, exactly as before.
+     */
+    private fun clearKeyLicense(pageUrl: String, serverObj: JSONObject): String? {
+        val drm = serverObj.optJSONObject("drm") ?: return null
+        val scheme = drm.optString("type", "").ifEmpty { drm.optString("scheme", "") }
+        if (!scheme.equals("clearkey", ignoreCase = true)) return null
+        return StreamResolver.drmLicenseUrlFor(pageUrl)
+    }
+
+    /**
+     * ONE attempt from a guard-passed JSON entry. Attaches the
+     * protected ClearKey license URL (+ memory-only token) when
+     * the entry carries ClearKey metadata without key material.
+     * Runs on the resolver background thread; the token fetch is
+     * a short blocking call that fails closed to null.
+     */
+    private fun buildJsonAttempt(
+        pageUrl: String,
+        targetObj: JSONObject,
+        direct: DirectInfo,
+        streamUrl: String
+    ): List<PlaybackAttempt> {
+        val licenseUrl = clearKeyLicense(pageUrl, targetObj)
+        val token = licenseUrl?.let { LicenseTokenProvider.token(this) }
+        return listOf(
+            PlaybackAttempt(
+                url = streamUrl,
+                headers = StreamResolver.headersFor(direct, pageUrl, streamUrl),
+                mimeType = StreamResolver.mimeTypeFor(streamUrl),
+                label = "JSON",
+                drmLicenseUrl = licenseUrl,
+                drmToken = token
+            )
+        )
     }
 
     /**
@@ -1054,9 +1191,13 @@ class StreamPlayerActivity : AppCompatActivity() {
      * SECRET GUARD. True when a JSON server object carries protected
      * material: a non-empty drmKey, any cookie value (server field
      * or Cookie header), or a drm sub-object holding key /
-     * license-secret values beyond a bare scheme / licenseUrl
-     * marker. Inspects key PRESENCE + non-emptiness only — values
-     * are never read into a variable, stored, or logged.
+     * license-secret values beyond bare metadata markers
+     * (scheme / licenseUrl / type / key id). A metadata-only drm
+     * object (e.g. {"type":"clearkey","keyId":"..."}) is NOT
+     * protected: it names the scheme without carrying key
+     * material, and the protected license route serves the keys.
+     * Inspects key PRESENCE + non-emptiness only — values are
+     * never read into a variable, stored, or logged.
      */
     private fun hasProtectedMaterial(serverObj: JSONObject): Boolean {
         if (nonBlankJsonField(serverObj, "drmKey")) return true
@@ -1078,7 +1219,12 @@ class StreamPlayerActivity : AppCompatActivity() {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     val norm = key.lowercase().replace("_", "").replace("-", "")
-                    if (norm == "scheme" || norm == "licenseurl") continue
+                    // Metadata markers only: scheme/type name the DRM
+                    // system, licenseUrl/keyId name where / which key
+                    // — none of them carries key material.
+                    if (norm == "scheme" || norm == "licenseurl" || norm == "type" ||
+                        norm == "keyid" || norm == "kid"
+                    ) continue
                     if (nonBlankJsonField(drm, key)) {
                         guarded = true
                         break
@@ -1115,6 +1261,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
         try {
             if (conn.responseCode !in 200..299) return ""
+            if (!Pinning.verify(conn)) return ""
             val reader = conn.inputStream.bufferedReader()
             val out = StringBuilder()
             val buf = CharArray(8192)
@@ -1149,6 +1296,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         }
         try {
             if (conn.responseCode !in 200..299) return ""
+            if (!Pinning.verify(conn)) return ""
             val reader = conn.inputStream.bufferedReader()
             val out = StringBuilder()
             val buf = CharArray(8192)
@@ -1176,6 +1324,17 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     private fun playAttempt(attempt: PlaybackAttempt) {
+        // Playback gate: a capture VPN / proxy / capture app must
+        // never see a stream URL — including direct attempts that
+        // skip page resolution entirely. Fail closed with the
+        // existing clean error state; nothing is constructed.
+        if (CaptureGuard.isCaptureActiveFresh(this)) {
+            releasePlayer()
+            showLoadingGone()
+            showError(CaptureGuard.BLOCK_MESSAGE, showRetry = true)
+            statusText.text = "Blocked: capture tools active"
+            return
+        }
         releasePlayer()
         showLoading("Trying server…")
         hideError()
@@ -1195,18 +1354,50 @@ class StreamPlayerActivity : AppCompatActivity() {
             DefaultHttpDataSource.Factory().setUserAgent(effectiveUa)
                 .setDefaultRequestProperties(headers)
         val mediaSourceFactory = DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory)
-        val exoPlayer = ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
+        val exoPlayer = if (attempt.drmLicenseUrl != null) {
+            // Protected ClearKey: the license response goes
+            // straight into MediaDrm; key values never enter app
+            // code. The short-lived token travels only as a
+            // key-request header, and only when one was issued.
+            val drmCallback = HttpMediaDrmCallback(attempt.drmLicenseUrl, httpFactory)
+            attempt.drmToken?.takeIf { it.isNotBlank() }?.let {
+                drmCallback.setKeyRequestProperty("X-License-Token", it)
+            }
+            val drmManager = DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID) {
+                    FrameworkMediaDrm.newInstance(C.CLEARKEY_UUID)
+                }
+                .build(drmCallback)
+            ExoPlayer.Builder(this).setMediaSourceFactory(
+                DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(httpFactory)
+                    .setDrmSessionManagerProvider { drmManager }
+            ).build()
+        } else {
+            ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build()
+        }
         // No explicit MIME type: let ExoPlayer infer from the URL, exactly
         // like PlayerActivity (Network Stream) does. The explicit
         // "application/x-mpegURL" path stalled at Buffering on a stream
         // that plays in NS Player and in PlayerActivity.
-        exoPlayer.setMediaItem(MediaItem.fromUri(attempt.url))
+        if (attempt.drmLicenseUrl != null) {
+            val drmConfig = MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID)
+                .setLicenseUri(attempt.drmLicenseUrl).build()
+            exoPlayer.setMediaItem(
+                MediaItem.Builder().setUri(attempt.url).setDrmConfiguration(drmConfig).build()
+            )
+        } else {
+            exoPlayer.setMediaItem(MediaItem.fromUri(attempt.url))
+        }
         exoPlayer.addListener(playerListener)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         playerView.player = exoPlayer
         player = exoPlayer
         updatePlayPauseIcon()
+        // Mid-stream capture re-check: enabling a capture VPN
+        // while playing must stop playback within seconds.
+        mainHandler.postDelayed(captureRecheckRunnable, captureRecheckMs)
     }
 
     private fun advanceAfterError() {
@@ -1239,6 +1430,7 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     private fun releasePlayer() {
         mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+        mainHandler.removeCallbacks(captureRecheckRunnable)
         mainHandler.removeCallbacks(errorRetryRunnable)
         pendingErrorRetryGeneration = -1
         player?.removeListener(playerListener)
@@ -1376,6 +1568,16 @@ class StreamPlayerActivity : AppCompatActivity() {
         // TV Mode: re-apply detail scaling if the mode was toggled
         // while this activity sat in the back stack (no-op when off).
         applyDetailTvScaling()
+        // Capture tools enabled while away must stop a live player
+        // instead of resuming segment fetches through them.
+        if (player != null && CaptureGuard.isCaptureActiveFresh(this)) {
+            releasePlayer()
+            showLoadingGone()
+            showError(CaptureGuard.BLOCK_MESSAGE, showRetry = true)
+            statusText.text = "Blocked: capture tools active"
+            pausedFromBackground = false
+            return
+        }
         if (pausedFromBackground) {
             player?.play()
             pausedFromBackground = false
@@ -1394,6 +1596,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(hideControlsRunnable)
         mainHandler.removeCallbacks(progressRunnable)
         mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+        mainHandler.removeCallbacks(captureRecheckRunnable)
         mainHandler.removeCallbacks(errorRetryRunnable)
         releasePlayer()
     }
