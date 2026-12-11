@@ -42,10 +42,7 @@
                 <FrameLayout
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"
-                    android:layout_marginStart="12dp"
-                    android:background="@drawable/bg_header_logo_chip"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp">
+                    android:layout_marginStart="12dp">
 
                     <ImageView
                         android:layout_width="104dp"
@@ -401,9 +398,9 @@
             </LinearLayout>
 
             <!-- Branded splash shown until the site first loads:
-                 the ePlayHD logo artwork in a white card, tagline and
-                 a loading bar, so the launch never shows a bare black
-                 screen. -->
+                 the transparent ePlayHD logo artwork directly on the
+                 dark background, tagline and a loading bar, so the
+                 launch never shows a bare black screen. -->
             <LinearLayout
                 android:id="@+id/splashOverlay"
                 android:layout_width="match_parent"
@@ -414,12 +411,7 @@
 
                 <FrameLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_logo_card"
-                    android:paddingStart="20dp"
-                    android:paddingTop="14dp"
-                    android:paddingEnd="20dp"
-                    android:paddingBottom="14dp">
+                    android:layout_height="wrap_content">
 
                     <ImageView
                         android:layout_width="240dp"
