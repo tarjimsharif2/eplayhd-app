@@ -74,6 +74,15 @@ class MatchDetailSection(
     private var apiScoreEnabled: Boolean = false
     private var hasPointsTable: Boolean = false
 
+    /**
+     * Scorecard innings the user expanded, by raw feed label.
+     * Until the user toggles a bar, the last (current) innings is
+     * expanded by default; once touched, the set is the user's
+     * choice and survives refetches while its labels still exist.
+     */
+    private val expandedScorecardLabels = LinkedHashSet<String>()
+    private var scorecardExpandTouched: Boolean = false
+
     private var servers: List<FeedServerInfo> = emptyList()
     private var activeServerId: String = ""
     private var selectedServerId: String = ""
@@ -1008,24 +1017,52 @@ class MatchDetailSection(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(4), 0, dp(4))
             }
-            val logo = ImageView(activity).apply {
+            // Logo tile with initials fallback (detail-header pattern):
+            // the website shows the event flag here; the feed exposes
+            // no flag URL on api_score, so the team logo/initials tile
+            // is the app's equivalent.
+            val tile = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                background = roundedBg(
+                    logoTileBg(team?.logoBackgroundColor, Color.parseColor("#1E293B")),
+                    dp(6).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
+                )
             }
-            ImageLoader.load(team?.logoUrl, logo, null, "", 64)
+            val initialsView = TextView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                gravity = Gravity.CENTER
+                text = team?.initials.orEmpty()
+                textSize = 10f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(ContextCompat.getColor(activity, R.color.primary))
+            }
+            val logo = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+            }
+            tile.addView(initialsView)
+            tile.addView(logo)
+            ImageLoader.load(team?.logoUrl, logo, initialsView, team?.initials.orEmpty(), 64)
             val nameView = TextView(activity).apply {
                 text = name
                 textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#F1F5F9"))
                 setPadding(dp(8), 0, 0, 0)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val scoreView = TextView(activity).apply {
-                text = scoreText + if (overs.isNotBlank()) " ($overs ov)" else ""
                 textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
+                typeface = Typeface.MONOSPACE
+                setTypeface(typeface, Typeface.BOLD)
+                text = scoreWithOvers(scoreText, overs)
                 setTextColor(Color.parseColor("#F1F5F9"))
             }
-            row.addView(logo)
+            row.addView(tile)
             row.addView(nameView)
             row.addView(scoreView)
             rows.addView(row)
@@ -1033,7 +1070,14 @@ class MatchDetailSection(
         val tossView = root.findViewById<TextView>(R.id.detailApiScoreToss)
         if (score.toss.isNotBlank()) {
             tossView.visibility = View.VISIBLE
-            tossView.text = "Toss: ${score.toss}"
+            // Website: "Toss:" muted, the toss text in foreground.
+            val label = "Toss: "
+            val spanned = SpannableStringBuilder(label + score.toss)
+            spanned.setSpan(
+                ForegroundColorSpan(Color.parseColor("#94A3B8")),
+                0, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            tossView.text = spanned
         } else {
             tossView.visibility = View.GONE
         }
@@ -1045,9 +1089,7 @@ class MatchDetailSection(
             infoView.visibility = View.GONE
         }
         val tables = root.findViewById<LinearLayout>(R.id.detailApiScoreTables)
-        tables.removeAllViews()
-        addScoreTable(tables, "Batsmen", score.batsmen)
-        addScoreTable(tables, "Bowlers", score.bowlers)
+        renderScorecardTables(tables, score)
         val syncedView = root.findViewById<TextView>(R.id.detailApiScoreSynced)
         if (score.lastSyncedAt.isNotBlank()) {
             syncedView.visibility = View.VISIBLE
@@ -1057,20 +1099,435 @@ class MatchDetailSection(
         }
     }
 
+    // ---- website-style scorecard: innings bars + tables ----
+    // Mirrors render_api_live_score() in index.php: one dark bar per
+    // innings (heading + computed totals + orange round chevron),
+    // expanding to the Cricbuzz-style Batsmen/Bowlers tables, with
+    // the flat batsmen/bowlers columns as the fallback when the
+    // scorecard payload is absent. Portrait detail only, inside the
+    // existing API-score card; poll refetches re-render through
+    // renderAll()/renderApiScore() and the expanded set survives.
+
+    /** Score bold + " (112.4 ov)" muted; the overs part omitted when blank. */
+    private fun scoreWithOvers(scoreText: String, overs: String): SpannableStringBuilder {
+        val spanned = SpannableStringBuilder(scoreText)
+        if (overs.isNotBlank()) {
+            val tail = " ($overs ov)"
+            val start = spanned.length
+            spanned.append(tail)
+            spanned.setSpan(
+                ForegroundColorSpan(Color.parseColor("#94A3B8")),
+                start, spanned.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return spanned
+    }
+
+    /**
+     * Overs for one innings, under the unambiguous rule: the
+     * api_score home/away overs belong to a team only when that team
+     * has exactly ONE innings in the scorecard (home overs map to
+     * the home team's innings, away overs to the away team's). A
+     * team with two innings gets no overs — never invented, never
+     * guessed from the other innings or from comments.
+     */
+    private fun inningsOvers(inn: ScorecardInnings, score: ApiScore): String {
+        if (inn.teamName.isBlank()) return ""
+        val teamInnings = score.scorecard.count {
+            it.teamName.equals(inn.teamName, ignoreCase = true)
+        }
+        if (teamInnings != 1) return ""
+        return when {
+            inn.teamName.equals(score.homeName, ignoreCase = true) -> score.homeOvers
+            inn.teamName.equals(score.awayName, ignoreCase = true) -> score.awayOvers
+            else -> ""
+        }
+    }
+
+    private fun renderScorecardTables(container: LinearLayout, score: ApiScore) {
+        container.removeAllViews()
+        val innings = score.scorecard
+        if (innings.isEmpty()) {
+            // No scorecard payload: the website's single-innings
+            // fallback — flat batsmen/bowlers rows, no dropdown.
+            addScoreTable(container, "Batsmen", score.batsmen)
+            addScoreTable(container, "Bowlers", score.bowlers)
+            return
+        }
+        // Prune expanded labels that no longer exist; until the user
+        // toggles a bar, the last (current) innings is expanded.
+        expandedScorecardLabels.retainAll(innings.map { it.label }.toSet())
+        val expanded = if (scorecardExpandTouched) {
+            expandedScorecardLabels.toSet()
+        } else {
+            setOf(innings.last().label)
+        }
+        val topGap = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(12)
+            )
+        }
+        container.addView(topGap)
+        for ((index, inn) in innings.withIndex()) {
+            val overs = inningsOvers(inn, score)
+            val isExpanded = inn.label in expanded
+            container.addView(scorecardBar(inn, overs, isExpanded) {
+                scorecardExpandTouched = true
+                if (isExpanded) expandedScorecardLabels.remove(inn.label)
+                else expandedScorecardLabels.add(inn.label)
+                renderScorecardTables(container, score)
+            })
+            if (isExpanded) {
+                val showExtras = inn.label == innings.last().label
+                container.addView(scorecardTablesView(inn, overs, score, showExtras))
+            }
+            if (index < innings.size - 1) {
+                val gap = View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(12)
+                    )
+                }
+                container.addView(gap)
+            }
+        }
+    }
+
+    /**
+     * One innings bar: dark rounded row, heading + computed totals
+     * + LARGE ORANGE ROUND chevron button (▶ collapsed / ▼
+     * expanded). The whole bar toggles; the button is display-only.
+     */
+    private fun scorecardBar(
+        inn: ScorecardInnings,
+        overs: String,
+        isExpanded: Boolean,
+        onToggle: () -> Unit
+    ): View {
+        val bar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(
+                COLOR_SURFACE_CONTAINER_HIGH, dp(12).toFloat(), COLOR_OUTLINE_VARIANT, dp(1)
+            )
+            setPadding(dp(14), dp(12), dp(12), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onToggle() }
+        }
+        val heading = TextView(activity).apply {
+            text = inn.heading
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        bar.addView(heading)
+        val totals = TextView(activity).apply {
+            text = "${inn.totalRuns}/${inn.wicketsFallen}"
+            textSize = 13f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F1F5F9"))
+        }
+        bar.addView(totals)
+        if (overs.isNotBlank()) {
+            val oversView = TextView(activity).apply {
+                text = " ($overs ov)"
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(2), 0, 0, 0)
+            }
+            bar.addView(oversView)
+        }
+        val chevron = TextView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+                marginStart = dp(12)
+            }
+            background = roundedBg(
+                ContextCompat.getColor(activity, R.color.primary), 999f
+            )
+            gravity = Gravity.CENTER
+            text = if (isExpanded) "▼" else "▶"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            isClickable = false
+            isFocusable = false
+        }
+        bar.addView(chevron)
+        bar.contentDescription = "${inn.heading}, ${inn.totalRuns}/${inn.wicketsFallen}" +
+            if (isExpanded) ", expanded" else ", collapsed"
+        return bar
+    }
+
+    /** Batsmen + Total + Bowlers tables for one expanded innings. */
+    private fun scorecardTablesView(
+        inn: ScorecardInnings,
+        overs: String,
+        score: ApiScore,
+        showExtras: Boolean
+    ): View {
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        if (inn.batsmen.isNotEmpty()) {
+            root.addView(tableHeading("Batsmen", 0))
+            root.addView(tableHeaderRow("BATTER", listOf("R" to 34, "B" to 42, "4S" to 30, "6S" to 30, "SR" to 56)))
+            root.addView(dividerView())
+            for ((index, batsman) in inn.batsmen.withIndex()) {
+                root.addView(batsmanRow(batsman))
+                if (index < inn.batsmen.size - 1) root.addView(dividerView())
+            }
+            // Extras belong to the current (last) innings only: the
+            // feed's extras field is match-level, not per-innings.
+            if (showExtras && !score.extras.isNullOrBlank()) {
+                root.addView(dividerView())
+                root.addView(extrasRow(score.extras))
+            }
+            root.addView(dividerView())
+            root.addView(totalRow(inn, overs))
+        }
+        if (inn.bowlers.isNotEmpty()) {
+            root.addView(tableHeading("Bowlers", 16))
+            root.addView(tableHeaderRow("BOWLER", listOf("O" to 46, "M" to 26, "R" to 36, "W" to 26, "ECON" to 50)))
+            root.addView(dividerView())
+            for ((index, bowler) in inn.bowlers.withIndex()) {
+                root.addView(bowlerRow(bowler))
+                if (index < inn.bowlers.size - 1) root.addView(dividerView())
+            }
+        }
+        // Fall of Wickets for THIS innings only, under the selected
+        // (expanded) innings' tables. Hidden when the feed exposes
+        // nothing for this innings — the live feed does not yet, so
+        // absence is normal and breaks nothing. Batsman strings are
+        // trimmed at render (stored values carry stray spaces and
+        // artifacts); entries render verbatim otherwise, in the
+        // fall-overs order the parser already sorted.
+        val fowEntries = score.fallOfWickets[inn.label].orEmpty()
+        if (fowEntries.isNotEmpty()) {
+            val fow = TextView(activity).apply {
+                textSize = 12f
+                setPadding(0, dp(12), 0, 0)
+            }
+            val label = "Fall of Wickets: "
+            val body = fowEntries.joinToString(", ") { entry ->
+                val batsman = entry.batsman.trim()
+                val fall = entry.fall.trim()
+                entry.score + " (" + batsman +
+                    (if (fall.isNotEmpty()) ", $fall" else "") + ")"
+            }
+            val spanned = SpannableStringBuilder(label + body)
+            spanned.setSpan(
+                ForegroundColorSpan(Color.parseColor("#94A3B8")),
+                0, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            spanned.setSpan(
+                ForegroundColorSpan(Color.parseColor("#F1F5F9")),
+                label.length, spanned.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            fow.text = spanned
+            root.addView(fow)
+        }
+        return root
+    }
+
+    private fun tableHeading(text: String, topDp: Int): TextView {
+        return TextView(activity).apply {
+            this.text = text
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setPadding(0, dp(topDp), 0, dp(6))
+        }
+    }
+
+    /** Muted small-caps header row; [columns] are label to width-dp. */
+    private fun tableHeaderRow(nameLabel: String, columns: List<Pair<String, Int>>): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val nameCell = TextView(activity).apply {
+            text = nameLabel
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(nameCell)
+        for ((label, widthDp) in columns) {
+            row.addView(headerCell(label, widthDp))
+        }
+        return row
+    }
+
+    private fun headerCell(text: String, widthDp: Int): TextView {
+        return TextView(activity).apply {
+            this.text = text
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.END
+            setTextColor(Color.parseColor("#94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(dp(widthDp), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    /** Right-aligned mono figure cell of fixed width. */
+    private fun figureCell(text: String, widthDp: Int, bold: Boolean): TextView {
+        return TextView(activity).apply {
+            this.text = text
+            textSize = 12f
+            setTypeface(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            gravity = Gravity.END
+            setTextColor(Color.parseColor("#F1F5F9"))
+            layoutParams = LinearLayout.LayoutParams(dp(widthDp), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    private fun dividerView(): View {
+        return View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            )
+            setBackgroundColor(COLOR_OUTLINE_VARIANT)
+        }
+    }
+
+    /** Name bold + dismissal muted below it; R bold, B/4s/6s/SR plain. */
+    private fun batsmanRow(batsman: ScorecardBatsman): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(7), 0, dp(7))
+        }
+        val nameBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val nameView = TextView(activity).apply {
+            text = batsman.name
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+        }
+        nameBox.addView(nameView)
+        if (batsman.dismissal.isNotBlank()) {
+            val dismissalView = TextView(activity).apply {
+                text = batsman.dismissal
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+            }
+            nameBox.addView(dismissalView)
+        }
+        row.addView(nameBox)
+        row.addView(figureCell(batsman.runs, 34, bold = true))
+        row.addView(figureCell(batsman.balls, 42, bold = false))
+        row.addView(figureCell(batsman.fours, 30, bold = false))
+        row.addView(figureCell(batsman.sixes, 30, bold = false))
+        row.addView(figureCell(batsman.strikeRate, 56, bold = false))
+        return row
+    }
+
+    /** Name bold; O/M/R plain, W bold, ECON plain — all mono. */
+    private fun bowlerRow(bowler: ScorecardBowler): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(7), 0, dp(7))
+        }
+        val nameView = TextView(activity).apply {
+            text = bowler.name
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(nameView)
+        row.addView(figureCell(bowler.overs, 46, bold = false))
+        row.addView(figureCell(bowler.maidens, 26, bold = false))
+        row.addView(figureCell(bowler.runs, 36, bold = false))
+        row.addView(figureCell(bowler.wickets, 26, bold = true))
+        row.addView(figureCell(bowler.economy, 50, bold = false))
+        return row
+    }
+
+    /** "Total" left, computed "runs/wkts (+ overs)" right. */
+    private fun totalRow(inn: ScorecardInnings, overs: String): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        val label = TextView(activity).apply {
+            text = "Total"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(label)
+        val totals = TextView(activity).apply {
+            text = "${inn.totalRuns}/${inn.wicketsFallen}"
+            textSize = 13f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F1F5F9"))
+        }
+        row.addView(totals)
+        if (overs.isNotBlank()) {
+            val oversView = TextView(activity).apply {
+                text = " ($overs ov)"
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(2), 0, 0, 0)
+            }
+            row.addView(oversView)
+        }
+        return row
+    }
+
+    private fun extrasRow(extras: String): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(7), 0, dp(7))
+        }
+        val label = TextView(activity).apply {
+            text = "Extras"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(label)
+        val value = TextView(activity).apply {
+            text = extras
+            textSize = 12f
+            setTextColor(Color.parseColor("#F1F5F9"))
+        }
+        row.addView(value)
+        return row
+    }
+
+    /**
+     * Flat fallback (no scorecard payload): the website's
+     * single-innings tables — name left, value right, dividers
+     * between rows. The flat names already carry the dismissal in
+     * parentheses and the values are "R (B)" / "O-M-R-W" strings.
+     */
     private fun addScoreTable(container: LinearLayout, label: String, entries: List<ApiScoreEntry>) {
         if (entries.isEmpty()) return
         val heading = TextView(activity).apply {
             text = label
-            textSize = 12f
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#F1F5F9"))
             setPadding(0, dp(12), 0, dp(4))
         }
         container.addView(heading)
-        for (entry in entries) {
+        for ((index, entry) in entries.withIndex()) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(3), 0, dp(3))
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(7), 0, dp(7))
             }
             val nameView = TextView(activity).apply {
                 text = entry.name
@@ -1087,6 +1544,7 @@ class MatchDetailSection(
             row.addView(nameView)
             row.addView(valueView)
             container.addView(row)
+            if (index < entries.size - 1) container.addView(dividerView())
         }
     }
 
