@@ -29,6 +29,16 @@
             app:resize_mode="fit"
             app:use_controller="false" />
 
+        <!-- In-place website player: shown only when no server
+             yields a playable native attempt. Fills the same
+             player area; the loading/error views above it cover
+             it while a page loads or fails. -->
+        <WebView
+            android:id="@+id/streamWebView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
         <!-- Full control overlay: shown on tap, auto-hides while playing. -->
         <FrameLayout
             android:id="@+id/streamControlsOverlay"
