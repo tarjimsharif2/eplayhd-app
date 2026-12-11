@@ -26,6 +26,12 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AlertDialog
@@ -72,7 +78,12 @@ import java.net.URLEncoder
  * player shows. Playback itself is unchanged.
  * Server chips switch servers without leaving. On a player error
  * the next attempt is tried, then the next server, then a clean
- * error state with Retry (controls hidden). When no server can
+ * error state with Retry (controls hidden). Resolution and
+ * rebuffering are watchdog-bounded, so a dead source can never
+ * spin the "Loading…" spinner forever. When no server yields a
+ * playable native attempt, the first server's page loads in an
+ * in-place WebView where the video sits (website-player parity);
+ * chips switch pages, Back exits fullscreen video first. When no server can
  * play natively at all for a match, the website's empty state
  * (centered 📺 + one line, no buttons, no controls) shows in the
  * player area while the match info below still loads; a discreet
@@ -134,6 +145,17 @@ class StreamPlayerActivity : AppCompatActivity() {
     private lateinit var errorView: View
     private lateinit var errorText: TextView
     private lateinit var emptyView: View
+    private var streamWebView: WebView? = null
+    private var webViewConfigured: Boolean = false
+
+    /** In-place website-player fallback: the native cascade found
+     * no playable attempt for any server, so the first server's
+     * page URL loads in the WebView where the video sits. The
+     * selector, info card and tabs below stay as-is. */
+    private var webViewMode: Boolean = false
+    private var webViewServerIndex: Int = -1
+    private var webCustomView: View? = null
+    private var webCustomViewCallback: WebChromeClient.CustomViewCallback? = null
 
     /** While the empty/error state shows in the player area, the
      * overlaid controls stay hidden: the state must never sit on
@@ -217,6 +239,33 @@ class StreamPlayerActivity : AppCompatActivity() {
     private var liveWindowRecoveries: Int = 0
     private var pendingErrorRetryGeneration: Int = -1
 
+    // Resolution stall guard: resolving a page (JSON + HTML fetches)
+    // has no watchdog of its own, so a hung resolution left the
+    // "Loading <server>…" spinner up forever. Armed when the
+    // resolution thread starts, disarmed by its callback; firing
+    // invalidates the late callback (generation bump) and moves
+    // the cascade on. The server-list fetch has the same guard.
+    private var awaitingResolution: Boolean = false
+    private var resolutionGeneration: Int = -1
+    private var resolutionSequence: Int = -1
+    private var resolutionWatchdogSequence: Int = -1
+    private var awaitingServersFetch: Boolean = false
+    private var serversFetchGeneration: Int = -1
+    private var serversFetchWatchdogGen: Int = -1
+
+    // Set when the cascade ran past the last server with nothing
+    // playable: Retry then restarts from the first native-capable
+    // server instead of retrying only the last one.
+    private var cascadeExhausted: Boolean = false
+
+    // Rebuffer stall guard: after READY, a dead source can sit in
+    // BUFFERING forever with no error. Armed on every BUFFERING
+    // transition after READY with the current position snapshotted;
+    // firing advances only when the position has not moved at all
+    // (a stream making progress re-arms instead of advancing).
+    private var rebufferPosition: Long = -1L
+    private var rebufferGeneration: Int = -1
+
     private val errorRetryRunnable = Runnable {
         if (pendingErrorRetryGeneration == generation && !isFinishing && !isDestroyed) {
             pendingErrorRetryGeneration = -1
@@ -228,6 +277,55 @@ class StreamPlayerActivity : AppCompatActivity() {
     private val bufferingWatchdogRunnable = Runnable {
         if (watchdogGeneration == generation && !attemptReachedReady && player != null) {
             Log.w("EPlayHD", "buffering watchdog: attempt never reached READY")
+            advanceAfterError()
+        }
+    }
+
+    private val resolutionWatchdogRunnable = Runnable {
+        // The sequence check keeps a stale queued firing from
+        // ending a NEWER resolution early (a later arm replaced
+        // the sequence this runnable was posted with).
+        if (awaitingResolution && resolutionWatchdogSequence == resolutionSequence &&
+            resolutionGeneration == generation && !isFinishing && !isDestroyed
+        ) {
+            awaitingResolution = false
+            Log.w("EPlayHD", "resolution watchdog: page resolution stalled")
+            // Invalidate the late callback, then move on exactly as
+            // if resolution had returned nothing for this server.
+            generation++
+            advanceToNextServer()
+        }
+    }
+
+    private val serversFetchWatchdogRunnable = Runnable {
+        if (awaitingServersFetch && serversFetchWatchdogGen == serversFetchGeneration &&
+            !isFinishing && !isDestroyed
+        ) {
+            awaitingServersFetch = false
+            serversFetchGeneration++
+            showLoadingGone()
+            showError(
+                "Could not load servers. Check your connection and try again.",
+                showRetry = true
+            )
+            statusText.text = "Servers unavailable"
+        }
+    }
+
+    private val rebufferWatchdogRunnable = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            if (rebufferGeneration != generation || isFinishing || isDestroyed) return
+            if (p.playbackState != Player.STATE_BUFFERING) return
+            if (p.currentPosition != rebufferPosition) {
+                // Progress since arming: still alive, just slow.
+                // Re-arm with the new position instead of
+                // abandoning it.
+                rebufferPosition = p.currentPosition
+                mainHandler.postDelayed(this, 30_000)
+                return
+            }
+            Log.w("EPlayHD", "rebuffer watchdog: no progress while buffering")
             advanceAfterError()
         }
     }
@@ -256,6 +354,7 @@ class StreamPlayerActivity : AppCompatActivity() {
             // Never log the error detail: it can embed a stream URL.
             Log.w("EPlayHD", "stream player error")
             mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+            mainHandler.removeCallbacks(rebufferWatchdogRunnable)
             // Behind-live-window: the live edge moved past the
             // buffered position (common on a long-lived HLS
             // stream). Recover in place at the live edge instead
@@ -291,6 +390,7 @@ class StreamPlayerActivity : AppCompatActivity() {
                     attemptReachedReady = true
                     consecutiveErrorRetries = 0
                     mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+                    mainHandler.removeCallbacks(rebufferWatchdogRunnable)
                     hideLoading()
                     hideError()
                     val name = currentServerName()
@@ -300,6 +400,15 @@ class StreamPlayerActivity : AppCompatActivity() {
                 Player.STATE_BUFFERING -> {
                     hideError()
                     showLoading("Buffering…")
+                    // A stream that reached READY and then stalls
+                    // with no progress must advance, not spin: arm
+                    // the rebuffer guard with the position now.
+                    if (attemptReachedReady && player != null) {
+                        rebufferPosition = player!!.currentPosition
+                        rebufferGeneration = generation
+                        mainHandler.removeCallbacks(rebufferWatchdogRunnable)
+                        mainHandler.postDelayed(rebufferWatchdogRunnable, 30_000)
+                    }
                 }
                 Player.STATE_ENDED -> advanceAfterError()
                 else -> Unit
@@ -332,6 +441,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID).orEmpty()
 
         playerView = findViewById(R.id.streamPlayerView)
+        streamWebView = findViewById(R.id.streamWebView)
         playerView.useController = false
         // Aspect Fit is the default: set explicitly (the layout
         // also declares resize_mode="fit" and aspectModes[0] is
@@ -403,7 +513,11 @@ class StreamPlayerActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (isFullscreen) {
+                // Fullscreen web video exits first, then player
+                // fullscreen, then the screen itself.
+                if (webCustomView != null) {
+                    hideWebCustomView()
+                } else if (isFullscreen) {
                     setFullscreen(false)
                 } else {
                     finish()
@@ -502,6 +616,12 @@ class StreamPlayerActivity : AppCompatActivity() {
     private fun switchServerById(serverId: String) {
         val index = servers.indexOfFirst { it.id == serverId }
         if (index < 0) return
+        // In website-player mode a below-player chip with a page URL
+        // loads that page in the same WebView.
+        if (webViewMode && pageUrlFor(servers[index]) != null) {
+            enterWebViewMode(index)
+            return
+        }
         if (!StreamResolver.isNativeCapable(servers[index])) {
             Toast.makeText(this, "“${servers[index].name}” needs the website player.", Toast.LENGTH_SHORT).show()
             return
@@ -705,9 +825,27 @@ class StreamPlayerActivity : AppCompatActivity() {
     }
 
     private fun reloadCurrent() {
-        // With no current server (nothing playable yet) Retry
-        // refetches the server list instead of doing nothing.
-        if (!serversLoaded || currentServerIndex < 0) {
+        // In website-player mode Retry reloads the page (re-gated);
+        // after a fully exhausted cascade it restarts from the
+        // first native-capable server instead of retrying only the
+        // last one. With no current server (nothing playable yet)
+        // Retry refetches the server list instead of doing nothing.
+        if (webViewMode) {
+            val index = webViewServerIndex
+            if (servers.getOrNull(index)?.let { pageUrlFor(it) } != null) {
+                enterWebViewMode(index)
+            } else {
+                fetchServers()
+            }
+        } else if (cascadeExhausted) {
+            val first = servers.indexOfFirst { StreamResolver.isNativeCapable(it) }
+            if (first >= 0) {
+                cascadeExhausted = false
+                switchServer(first)
+            } else {
+                fetchServers()
+            }
+        } else if (!serversLoaded || currentServerIndex < 0) {
             fetchServers()
         } else {
             switchServer(currentServerIndex)
@@ -723,9 +861,19 @@ class StreamPlayerActivity : AppCompatActivity() {
         statusText.text = "Finding servers…"
         val fetchKind = kind
         val fetchSlug = slug
+        // Bound the fetch: a hung thread must end in the error +
+        // Retry state, never a permanent "Loading…".
+        serversFetchGeneration++
+        val fetchGen = serversFetchGeneration
+        serversFetchWatchdogGen = fetchGen
+        awaitingServersFetch = true
+        mainHandler.postDelayed(serversFetchWatchdogRunnable, 25_000)
         Thread {
             val result = runCatching { fetchServersSync(fetchKind, fetchSlug) }
             mainHandler.post {
+                if (fetchGen != serversFetchGeneration || isFinishing || isDestroyed) return@post
+                awaitingServersFetch = false
+                mainHandler.removeCallbacks(serversFetchWatchdogRunnable)
                 result.onSuccess { (list, activeId) ->
                     servers = list
                     activeServerId = activeId
@@ -837,15 +985,22 @@ class StreamPlayerActivity : AppCompatActivity() {
         if (startIndex < 0) startIndex = servers.indexOfFirst { StreamResolver.isNativeCapable(it) }
         if (startIndex < 0) {
             // Nothing can play natively (cookie/DRM rows, invalid
-            // rows, or an old feed). For matches, stay on the player
-            // page: the website's clean empty state shows in the
-            // player area (centered 📺 + one line, no buttons, no
-            // controls) and the match info below still loads. The
-            // discreet "Open in web view" link sits at the bottom of
-            // the detail content. Other kinds degrade to the website
-            // player immediately, as before.
+            // rows, or an old feed). For matches with a server page
+            // URL, the in-place website player plays it; without
+            // one, stay on the player page: the website's clean
+            // empty state shows in the player area (centered 📺 +
+            // one line, no buttons, no controls) and the match info
+            // below still loads. The discreet "Open in web view"
+            // link sits at the bottom of the detail content. Other
+            // kinds degrade to the website player immediately, as
+            // before.
             if (kind == "match" && detailSection != null) {
-                showEmptyState()
+                val pageIndex = firstPageServerIndex()
+                if (pageIndex >= 0) {
+                    enterWebViewMode(pageIndex)
+                } else {
+                    showEmptyState()
+                }
                 return
             }
             finishWithFallback()
@@ -904,6 +1059,17 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     private fun switchServer(index: Int) {
         if (index < 0 || index >= servers.size) return
+        // In website-player mode a chip with a page URL loads that
+        // page in the same WebView; a direct-only chip leaves the
+        // WebView and plays natively.
+        if (webViewMode) {
+            if (pageUrlFor(servers[index]) != null) {
+                enterWebViewMode(index)
+                return
+            }
+            exitWebViewMode()
+        }
+        cascadeExhausted = false
         generation++
         releasePlayer()
         currentServerIndex = index
@@ -933,10 +1099,19 @@ class StreamPlayerActivity : AppCompatActivity() {
             return
         }
         val pageUrl = server.direct!!.url
+        // Bound the resolution: a hung thread must advance the
+        // cascade, never leave "Loading <server>…" up forever.
+        resolutionSequence++
+        resolutionWatchdogSequence = resolutionSequence
+        resolutionGeneration = gen
+        awaitingResolution = true
+        mainHandler.postDelayed(resolutionWatchdogRunnable, 25_000)
         Thread {
             val attempts = runCatching { resolvePageAttempts(server, pageUrl) }.getOrDefault(emptyList())
             mainHandler.post {
                 if (gen != generation || isFinishing || isDestroyed) return@post
+                awaitingResolution = false
+                mainHandler.removeCallbacks(resolutionWatchdogRunnable)
                 if (attempts.isEmpty()) {
                     advanceToNextServer()
                 } else {
@@ -1416,12 +1591,22 @@ class StreamPlayerActivity : AppCompatActivity() {
         if (next < servers.size) {
             switchServer(next)
         } else {
-            showLoadingGone()
-            showError(
-                "No server could play this stream. Try again.",
-                showRetry = true
-            )
-            statusText.text = "No playable server"
+            // Nothing playable natively for any remaining server:
+            // the website player (in-place WebView) is the parity
+            // fallback when a server page URL exists; otherwise
+            // the clean error + Retry state, never a spinner.
+            val pageIndex = firstPageServerIndex()
+            if (pageIndex >= 0) {
+                enterWebViewMode(pageIndex)
+            } else {
+                cascadeExhausted = true
+                showLoadingGone()
+                showError(
+                    "No server could play this stream. Try again.",
+                    showRetry = true
+                )
+                statusText.text = "No playable server"
+            }
         }
     }
 
@@ -1430,6 +1615,8 @@ class StreamPlayerActivity : AppCompatActivity() {
 
     private fun releasePlayer() {
         mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+        mainHandler.removeCallbacks(rebufferWatchdogRunnable)
+        mainHandler.removeCallbacks(resolutionWatchdogRunnable)
         mainHandler.removeCallbacks(captureRecheckRunnable)
         mainHandler.removeCallbacks(errorRetryRunnable)
         pendingErrorRetryGeneration = -1
@@ -1437,6 +1624,150 @@ class StreamPlayerActivity : AppCompatActivity() {
         player?.release()
         player = null
         playerView.player = null
+    }
+
+    // ---- in-place website player (WebView fallback) ----
+
+    /** Page URL for a server's website player, or null when the
+     * server has no page to load (direct media URLs are never
+     * loaded in the WebView). Only iframe-type servers carry a
+     * page URL in the feed's 'direct' field. */
+    private fun pageUrlFor(server: FeedServerInfo): String? {
+        if (server.serverType == "m3u8") return null
+        return server.direct?.url?.takeIf { it.isNotBlank() }
+    }
+
+    /** First server in feed order with a loadable page URL, or -1. */
+    private fun firstPageServerIndex(): Int =
+        servers.indexOfFirst { pageUrlFor(it) != null }
+
+    private fun ensureStreamWebView() {
+        val webView = streamWebView ?: return
+        if (webViewConfigured) return
+        webViewConfigured = true
+        // Settings mirror MainActivity's website WebView exactly:
+        // JavaScript + DOM storage for the JS/Shaka player pages,
+        // autoplay without a tap, mixed content allowed as on the
+        // site, and the app's UA suffix. No URL is ever logged.
+        webView.setBackgroundColor(Color.BLACK)
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            cacheMode = WebSettings.LOAD_DEFAULT
+            userAgentString = "$userAgentString ePlayHD-App/${packageName}"
+            setSupportZoom(false)
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                if (webViewMode && !isFinishing && !isDestroyed) {
+                    hideLoading()
+                    hideError()
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView, request: WebResourceRequest, error: WebResourceError
+            ) {
+                // Main-frame failure only: a dead page ends in the
+                // existing clean error + Retry state, never a
+                // blank WebView. Retry reloads the page.
+                if (webViewMode && request.isForMainFrame &&
+                    !isFinishing && !isDestroyed
+                ) {
+                    showLoadingGone()
+                    showError(
+                        "This stream could not be played. Try again.",
+                        showRetry = true
+                    )
+                    statusText.text = "Website player unavailable"
+                }
+            }
+        }
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (webCustomView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                webCustomView = view
+                webCustomViewCallback = callback
+                (window.decorView as ViewGroup).addView(
+                    view, ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+
+            override fun onHideCustomView() {
+                hideWebCustomView()
+            }
+        }
+    }
+
+    private fun hideWebCustomView() {
+        webCustomView?.let { (window.decorView as ViewGroup).removeView(it) }
+        webCustomView = null
+        webCustomViewCallback?.onCustomViewHidden()
+        webCustomViewCallback = null
+    }
+
+    /** Load [index]'s page URL in the WebView where the video
+     * sits. Capture-gated exactly like every other fetch: while
+     * capture tools are active the page never loads. The overlaid
+     * controls hide (the page needs the touches); system Back
+     * still leaves, and the selector + info below stay usable. */
+    private fun enterWebViewMode(index: Int) {
+        val server = servers.getOrNull(index) ?: return
+        val pageUrl = pageUrlFor(server) ?: return
+        if (CaptureGuard.isCaptureActiveFresh(this)) {
+            showLoadingGone()
+            showError(CaptureGuard.BLOCK_MESSAGE, showRetry = true)
+            statusText.text = "Blocked: capture tools active"
+            return
+        }
+        generation++
+        awaitingResolution = false
+        mainHandler.removeCallbacks(resolutionWatchdogRunnable)
+        releasePlayer()
+        hideWebCustomView()
+        // hideError() clears the suppression flag, so it runs
+        // first; the flag is set after it, before setFullscreen
+        // (whose trailing showControls must stay suppressed).
+        hideError()
+        hideControls()
+        stateSuppressesControls = true
+        if (isFullscreen) setFullscreen(false)
+        webViewMode = true
+        webViewServerIndex = index
+        cascadeExhausted = false
+        currentServerIndex = index
+        currentAttempts = emptyList()
+        currentAttemptIndex = 0
+        refreshChips()
+        statusText.text = "Playing via ${server.name} • Website player"
+        ensureStreamWebView()
+        playerView.visibility = View.GONE
+        val webView = streamWebView ?: return
+        webView.visibility = View.VISIBLE
+        showLoading("Loading ${server.name}…")
+        webView.loadUrl(pageUrl)
+    }
+
+    /** Leave website-player mode and restore the native surface.
+     * The WebView instance is kept (stopped) for reuse; it is
+     * destroyed in onDestroy. */
+    private fun exitWebViewMode() {
+        hideWebCustomView()
+        streamWebView?.stopLoading()
+        streamWebView?.visibility = View.GONE
+        webViewMode = false
+        webViewServerIndex = -1
+        stateSuppressesControls = false
+        playerView.visibility = View.VISIBLE
     }
 
     // ---- fallback / states ----
@@ -1556,6 +1887,7 @@ class StreamPlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         detailSection?.onPause()
+        streamWebView?.onPause()
         // Entering picture-in-picture fires onPause too: keep playing.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) return
         pausedFromBackground = player?.isPlaying == true
@@ -1565,9 +1897,21 @@ class StreamPlayerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         detailSection?.onResume()
+        streamWebView?.onResume()
         // TV Mode: re-apply detail scaling if the mode was toggled
         // while this activity sat in the back stack (no-op when off).
         applyDetailTvScaling()
+        // Capture tools enabled while away must stop the website
+        // player too: its page requests must never run through
+        // them. Retry re-gates before reloading.
+        if (webViewMode && CaptureGuard.isCaptureActiveFresh(this)) {
+            streamWebView?.stopLoading()
+            streamWebView?.visibility = View.GONE
+            showLoadingGone()
+            showError(CaptureGuard.BLOCK_MESSAGE, showRetry = true)
+            statusText.text = "Blocked: capture tools active"
+            return
+        }
         // Capture tools enabled while away must stop a live player
         // instead of resuming segment fetches through them.
         if (player != null && CaptureGuard.isCaptureActiveFresh(this)) {
@@ -1596,8 +1940,17 @@ class StreamPlayerActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(hideControlsRunnable)
         mainHandler.removeCallbacks(progressRunnable)
         mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+        mainHandler.removeCallbacks(rebufferWatchdogRunnable)
+        mainHandler.removeCallbacks(resolutionWatchdogRunnable)
+        mainHandler.removeCallbacks(serversFetchWatchdogRunnable)
         mainHandler.removeCallbacks(captureRecheckRunnable)
         mainHandler.removeCallbacks(errorRetryRunnable)
         releasePlayer()
+        hideWebCustomView()
+        streamWebView?.let { webView ->
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+        streamWebView = null
     }
 }
