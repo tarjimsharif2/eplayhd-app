@@ -1,12 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android">
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
     <group android:checkableBehavior="none">
         <item
             android:id="@+id/drawer_network_stream"
             android:title="Network Stream" />
+        <!-- Whole-app TV Mode switch: turning it on re-scales the
+             whole app for TV distance + D-pad use (see TvMode). The
+             switch state is persisted; the grid below stays as the
+             TV-style channels screen, renamed so the two cannot be
+             confused. -->
+        <item
+            android:id="@+id/drawer_tv_mode_switch"
+            android:title="TV Mode"
+            app:actionViewClass="androidx.appcompat.widget.SwitchCompat"
+            app:showAsAction="always" />
         <item
             android:id="@+id/drawer_tv_mode"
-            android:title="TV Mode" />
+            android:title="TV Channels" />
         <item
             android:id="@+id/drawer_notice"
             android:title="Notice" />
