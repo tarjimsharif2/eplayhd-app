@@ -43,12 +43,13 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import net.eplayhd.app.databinding.ActivityMainBinding
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), AppUpdate.ForceUpdateHost {
 
     companion object {
         const val EXTRA_URL = "extra_url"
@@ -63,6 +64,15 @@ class MainActivity : AppCompatActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var splashHidden = false
+
+    // ---- Forced update block (panel force_update): while active the
+    // full-screen block covers the activity, Back is ignored, the
+    // drawer is locked, and onResume re-checks so returning from the
+    // installer without installing re-blocks. ----
+    private var forceUpdateActive = false
+    private var forceUpdateApkUrl: String? = null
+    private var forceUpdateLatest: String? = null
+    private var forceUpdateDownloading = false
 
     // ---- Native home (Phase 1) ----
     private var homeAdapter: HomeAdapter? = null
@@ -105,6 +115,63 @@ class MainActivity : AppCompatActivity() {
     private fun isHomeUrl(url: String): Boolean {
         val stripped = url.trimEnd('/')
         return stripped == HOME_URL.trimEnd('/') || stripped == "https://eplayhd.net"
+    }
+
+    /** Maintenance block shared by the launch check and the drawer check. */
+    private fun showMaintenanceBlock(message: String) {
+        binding.maintenanceText.text = message
+        binding.maintenanceView.visibility = View.VISIBLE
+        binding.swipeRefresh.visibility = View.GONE
+        binding.homeContainer.visibility = View.GONE
+        binding.listContainer.visibility = View.GONE
+        homeVisible = false
+        listVisible = false
+        homeAdapter?.setHomeVisible(false)
+    }
+
+    /** Full-screen forced-update block: covers the whole activity. */
+    override fun showForceUpdate(apkUrl: String, latestVersion: String, changelog: String) {
+        forceUpdateActive = true
+        forceUpdateApkUrl = apkUrl
+        forceUpdateLatest = latestVersion
+        forceUpdateDownloading = false
+        binding.updateBlockMessage.text =
+            if (changelog.isNotBlank()) changelog
+            else "A new version of ePlayHD is available. Update to continue."
+        binding.updateBlockStatus.visibility = View.GONE
+        binding.updateBlockButton.text = "Update"
+        binding.updateBlockButton.isEnabled = true
+        binding.updateBlockView.visibility = View.VISIBLE
+        binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+    }
+
+    override fun hideForceUpdate() {
+        if (!forceUpdateActive && binding.updateBlockView.visibility != View.VISIBLE) return
+        forceUpdateActive = false
+        forceUpdateApkUrl = null
+        forceUpdateLatest = null
+        forceUpdateDownloading = false
+        binding.updateBlockView.visibility = View.GONE
+        binding.drawerLayout.closeDrawer(GravityCompat.START)
+        binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
+    }
+
+    /** Block-screen Update/Retry: download, open the installer, stay blocked on failure. */
+    private fun onForceUpdateButton() {
+        if (forceUpdateDownloading) return
+        val apkUrl = forceUpdateApkUrl ?: return
+        val latest = forceUpdateLatest ?: ""
+        forceUpdateDownloading = true
+        binding.updateBlockButton.isEnabled = false
+        binding.updateBlockButton.text = "Downloading…"
+        binding.updateBlockStatus.visibility = View.GONE
+        AppUpdate.downloadAndInstall(this, apkUrl, latest) {
+            forceUpdateDownloading = false
+            binding.updateBlockStatus.text = "Download failed. Check your connection and try again."
+            binding.updateBlockStatus.visibility = View.VISIBLE
+            binding.updateBlockButton.text = "Retry"
+            binding.updateBlockButton.isEnabled = true
+        }
     }
 
     /** Show the native home; fetch the feed if it has never loaded. */
@@ -893,16 +960,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 R.id.drawer_update -> {
                     Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
-                    AppUpdate.check(this) { message ->
-                        binding.maintenanceText.text = message
-                        binding.maintenanceView.visibility = View.VISIBLE
-                        binding.swipeRefresh.visibility = View.GONE
-                        binding.homeContainer.visibility = View.GONE
-                        binding.listContainer.visibility = View.GONE
-                        homeVisible = false
-                        listVisible = false
-                        homeAdapter?.setHomeVisible(false)
-                    }
+                    AppUpdate.check(this, ::showMaintenanceBlock, this)
                     true
                 }
                 R.id.drawer_floating -> {
@@ -977,6 +1035,9 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    // Forced update: Back is ignored while blocked. The
+                    // only way out is installing the update.
+                    binding.updateBlockView.visibility == View.VISIBLE -> Unit
                     binding.drawerLayout.isDrawerOpen(GravityCompat.START) ->
                         binding.drawerLayout.closeDrawer(GravityCompat.START)
                     customView != null -> webView.webChromeClient?.onHideCustomView()
@@ -992,18 +1053,13 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        // Forced-update block button: Update downloads + installs, Retry
+        // on failure. The block stays up until the update is installed.
+        binding.updateBlockButton.setOnClickListener { onForceUpdateButton() }
+
         // Device registration + update check run once per launch, never block the page.
         DeviceRegistration.register(this, null)
-        AppUpdate.check(this) { message ->
-            binding.maintenanceText.text = message
-            binding.maintenanceView.visibility = View.VISIBLE
-            binding.swipeRefresh.visibility = View.GONE
-            binding.homeContainer.visibility = View.GONE
-            binding.listContainer.visibility = View.GONE
-            homeVisible = false
-            listVisible = false
-            homeAdapter?.setHomeVisible(false)
-        }
+        AppUpdate.check(this, ::showMaintenanceBlock, this)
         homeTickHandler.postDelayed(homeTickRunnable, 1000)
     }
 
@@ -1038,6 +1094,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (forceUpdateActive) {
+            // Returned from the installer without installing (or the panel
+            // state changed): re-verify and re-block if still forced.
+            // A failed/offline check is silent and the block stays up.
+            AppUpdate.check(this, ::showMaintenanceBlock, this)
+        }
         updateBellBadge()
         homeAdapter?.setHomeVisible(homeVisible)
         homeTickHandler.removeCallbacks(homeTickRunnable)
