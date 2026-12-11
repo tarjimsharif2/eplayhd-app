@@ -691,7 +691,7 @@ class StreamPlayerActivity : AppCompatActivity() {
         // Capture tools must never see the feed request.
         CaptureGuard.check(this)
         val encoded = URLEncoder.encode(fetchSlug, "UTF-8")
-        val url = URL(Api.FEED_URL + "match-servers.php?kind=" + fetchKind + "&slug=" + encoded)
+        val url = URL(ServerConfig.resolveFeedUrl(this) + "match-servers.php?kind=" + fetchKind + "&slug=" + encoded)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
