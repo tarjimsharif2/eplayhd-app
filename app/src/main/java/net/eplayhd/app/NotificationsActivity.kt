@@ -35,7 +35,10 @@ class NotificationsActivity : AppCompatActivity() {
         PushService.markRead(this)
 
         val density = resources.displayMetrics.density
-        val pad = (16 * density).toInt()
+        // TV Mode: every code-built size below is multiplied by this
+        // factor (1.0 on the phone path, so phone sizes are unchanged).
+        val tvScale = TvMode.scale(this)
+        val pad = (16 * density * tvScale).toInt()
         val items = PushService.loadInbox(this)
         val textColor = ContextCompat.getColor(this, R.color.text_primary)
         val mutedColor = ContextCompat.getColor(this, R.color.text_secondary)
@@ -48,7 +51,7 @@ class NotificationsActivity : AppCompatActivity() {
                     setImageResource(R.drawable.ic_bell)
                     setColorFilter(ContextCompat.getColor(context, R.color.white))
                 },
-                FrameLayout.LayoutParams((24 * density).toInt(), (24 * density).toInt()).apply {
+                FrameLayout.LayoutParams((24 * density * tvScale).toInt(), (24 * density * tvScale).toInt()).apply {
                     gravity = Gravity.CENTER
                 }
             )
@@ -78,7 +81,7 @@ class NotificationsActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(ContextCompat.getColor(context, R.color.on_primary))
             background = ContextCompat.getDrawable(context, R.drawable.bg_hd_chip)
-            setPadding((14 * density).toInt(), 0, (14 * density).toInt(), 0)
+            setPadding((14 * density * tvScale).toInt(), 0, (14 * density * tvScale).toInt(), 0)
             minimumHeight = 0
             minHeight = 0
             setOnClickListener {
@@ -90,19 +93,19 @@ class NotificationsActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, (20 * density).toInt(), pad, (12 * density).toInt())
-            addView(headerIcon, LinearLayout.LayoutParams((44 * density).toInt(), (44 * density).toInt()))
+            setPadding(pad, (20 * density * tvScale).toInt(), pad, (12 * density * tvScale).toInt())
+            addView(headerIcon, LinearLayout.LayoutParams((44 * density * tvScale).toInt(), (44 * density * tvScale).toInt()))
             addView(
                 titleColumn,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = (12 * density).toInt()
+                    marginStart = (12 * density * tvScale).toInt()
                 }
             )
             addView(
                 clearButton,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    (36 * density).toInt()
+                    (36 * density * tvScale).toInt()
                 )
             )
         }
@@ -117,7 +120,7 @@ class NotificationsActivity : AppCompatActivity() {
                     setImageResource(R.drawable.ic_bell)
                     setColorFilter(ContextCompat.getColor(context, R.color.white))
                 },
-                FrameLayout.LayoutParams((36 * density).toInt(), (36 * density).toInt()).apply {
+                FrameLayout.LayoutParams((36 * density * tvScale).toInt(), (36 * density * tvScale).toInt()).apply {
                     gravity = Gravity.CENTER
                 }
             )
@@ -126,7 +129,7 @@ class NotificationsActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(pad, 0, pad, 0)
-            addView(emptyBell, LinearLayout.LayoutParams((72 * density).toInt(), (72 * density).toInt()))
+            addView(emptyBell, LinearLayout.LayoutParams((72 * density * tvScale).toInt(), (72 * density * tvScale).toInt()))
             addView(
                 TextView(context).apply {
                     text = "No notifications yet."
@@ -138,7 +141,7 @@ class NotificationsActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = (16 * density).toInt() }
+                ).apply { topMargin = (16 * density * tvScale).toInt() }
             )
             addView(
                 TextView(context).apply {
@@ -151,9 +154,9 @@ class NotificationsActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = (6 * density).toInt()
-                    marginStart = (32 * density).toInt()
-                    marginEnd = (32 * density).toInt()
+                    topMargin = (6 * density * tvScale).toInt()
+                    marginStart = (32 * density * tvScale).toInt()
+                    marginEnd = (32 * density * tvScale).toInt()
                 }
             )
         }
@@ -161,7 +164,7 @@ class NotificationsActivity : AppCompatActivity() {
         val list = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@NotificationsActivity)
             clipToPadding = false
-            setPadding(0, (8 * density).toInt(), 0, pad)
+            setPadding(0, (8 * density * tvScale).toInt(), 0, pad)
             adapter = NotificationsAdapter(items) { push ->
                 val url = push.url.takeIf { it.startsWith("https://eplayhd.net") }
                     ?: MainActivity.HOME_URL
@@ -215,6 +218,8 @@ class NotificationsActivity : AppCompatActivity() {
                 )
             )
         }
+        // TV Mode: scale every code-built text size on this screen.
+        TvMode.applyTextSizes(root, TvMode.isEnabled(this))
         setContentView(root)
     }
 
