@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 
 /**
  * Native match detail feed (Phase 2): GET match.php?slug=, poll.php?id=
@@ -63,6 +64,56 @@ data class DetailSubstitution(
 /** One batsman/bowler entry from the API live-score row. */
 data class ApiScoreEntry(val name: String, val value: String)
 
+/**
+ * One scorecard batsman row, from api_score.scorecard.scorecard.
+ * [dismissal] is the dismissal text ("c Carey b Starc"), "not out"
+ * for an unbeaten batter, or "" when the feed gives no status.
+ * Numeric fields stay strings: the feed sends them as strings and
+ * the table prints them verbatim (only totals parse them).
+ */
+data class ScorecardBatsman(
+    val name: String,
+    val dismissal: String,
+    val isOut: Boolean,
+    val runs: String,
+    val balls: String,
+    val fours: String,
+    val sixes: String,
+    val strikeRate: String
+)
+
+/** One scorecard bowler row, from api_score.scorecard.scorecard. */
+data class ScorecardBowler(
+    val name: String,
+    val overs: String,
+    val maidens: String,
+    val runs: String,
+    val wickets: String,
+    val economy: String
+)
+
+/**
+ * One innings from api_score.scorecard.scorecard, feed order
+ * (stable-sorted by innings number only, so the API's batting order
+ * is kept within a number). [label] is the raw feed key
+ * ("Australia 1 INN"); [heading] is the display form
+ * ("Australia 1st Innings"); [teamName] is the batting side parsed
+ * from the label, "" when the label has no team part.
+ * [totalRuns] is the SUM of the batsmen's R and [wicketsFallen]
+ * the count of dismissed batsmen — both computed from the rows,
+ * never taken from any other feed field.
+ */
+data class ScorecardInnings(
+    val label: String,
+    val heading: String,
+    val teamName: String,
+    val inningsNumber: Int,
+    val batsmen: List<ScorecardBatsman>,
+    val bowlers: List<ScorecardBowler>,
+    val totalRuns: Int,
+    val wicketsFallen: Int
+)
+
 /** Latest match_api_scores row, as render_api_live_score() uses it. */
 data class ApiScore(
     val status: String,
@@ -76,7 +127,28 @@ data class ApiScore(
     val awayOvers: String,
     val batsmen: List<ApiScoreEntry>,
     val bowlers: List<ApiScoreEntry>,
-    val lastSyncedAt: String
+    val lastSyncedAt: String,
+    /** api_score "extras" text, null when the feed gives none. */
+    val extras: String?,
+    /** Per-innings scorecard, feed order; empty when the feed has none. */
+    val scorecard: List<ScorecardInnings>,
+    /**
+     * Fall of Wickets, keyed by the exact scorecard innings label
+     * ("Australia 1 INN"). Each list is SORTED by the numeric fall
+     * overs ascending, exactly as the website does: stored order is
+     * not chronological. Empty when the feed does not expose
+     * fall_of_wickets yet (the live feed does not) — the line then
+     * stays hidden and nothing else is affected. Nothing here is
+     * derived from dismissal order.
+     */
+    val fallOfWickets: Map<String, List<FallOfWicket>>
+)
+
+/** One Fall of Wickets entry, from api_score.fall_of_wickets. */
+data class FallOfWicket(
+    val score: String,
+    val batsman: String,
+    val fall: String
 )
 
 /** One sponsor_notices row for this match (global or per-match). */
@@ -517,8 +589,210 @@ object MatchDetailFeed {
             awayOvers = strOrEmpty(obj, "away_overs"),
             batsmen = entries("batsmen"),
             bowlers = entries("bowlers"),
-            lastSyncedAt = strOrEmpty(obj, "last_synced_at")
+            lastSyncedAt = strOrEmpty(obj, "last_synced_at"),
+            extras = parseExtrasText(obj),
+            scorecard = parseScorecard(obj),
+            fallOfWickets = parseFallOfWickets(obj)
         )
+    }
+
+    /**
+     * api_score "extras": a plain string/number, or an object with a
+     * "text"/"total" field. Null when absent, blank, or any other
+     * shape — extras are shown only when the feed states them.
+     */
+    private fun parseExtrasText(obj: JSONObject): String? {
+        val v = obj.opt("extras") ?: return null
+        if (v === JSONObject.NULL) return null
+        return when (v) {
+            is String -> v.trim().takeIf { it.isNotEmpty() }
+            is Number -> v.toString()
+            is JSONObject -> v.optString("text", "").trim()
+                .ifBlank { v.optString("total", "").trim() }
+                .takeIf { it.isNotEmpty() }
+            else -> null
+        }
+    }
+
+    /**
+     * api_score "fall_of_wickets": an object keyed by the exact
+     * scorecard innings label, each value a list of
+     * {score, batsman, fall} in STORED order. Entries with a blank
+     * score or batsman are dropped (the website's rule); each kept
+     * list is sorted by the numeric fall overs ascending so the
+     * line reads 1st to last. Absent/empty/misshapen input yields
+     * an empty map — the FoW line stays hidden, gracefully.
+     */
+    private fun parseFallOfWickets(obj: JSONObject): Map<String, List<FallOfWicket>> {
+        val fowObj = obj.optJSONObject("fall_of_wickets") ?: return emptyMap()
+        val out = LinkedHashMap<String, List<FallOfWicket>>()
+        val keys = fowObj.keys()
+        while (keys.hasNext()) {
+            val label = keys.next()
+            val arr = fowObj.optJSONArray(label) ?: continue
+            val entries = mutableListOf<FallOfWicket>()
+            for (i in 0 until arr.length()) {
+                val row = arr.optJSONObject(i) ?: continue
+                val score = rowVal(row, "score")
+                val batsman = rowVal(row, "batsman")
+                if (score.isBlank() || batsman.isBlank()) continue
+                entries.add(FallOfWicket(score, batsman, rowVal(row, "fall")))
+            }
+            if (entries.isNotEmpty()) {
+                // Stable sort: unparseable falls sort last, stored
+                // order kept among ties.
+                out[label] = entries.sortedBy { fallOvers(it.fall) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Leading numeric overs in a fall string ("52.6 ov" -> 52.6),
+     * Float.MAX_VALUE when no leading number (website's rule: such
+     * entries sort last).
+     */
+    private fun fallOvers(fall: String): Float {
+        val match = Regex("^([0-9]+(?:\\.[0-9]+)?)").find(fall.trim())
+        return match?.groupValues?.get(1)?.toFloatOrNull() ?: Float.MAX_VALUE
+    }
+
+    /**
+     * Parses api_score.scorecard.scorecard: the stored get_events
+     * payload nests the innings map one level down
+     * (scorecard -> scorecard -> { "Team N INN": [rows] }).
+     * Keys are read in feed order and stable-sorted by innings
+     * number only. Innings with no player rows are dropped, so an
+     * empty map degrades to the flat batsmen/bowlers fallback.
+     */
+    private fun parseScorecard(apiObj: JSONObject): List<ScorecardInnings> {
+        val inner = apiObj.optJSONObject("scorecard")?.optJSONObject("scorecard")
+            ?: return emptyList()
+        val labels = mutableListOf<String>()
+        val keys = inner.keys()
+        while (keys.hasNext()) labels.add(keys.next())
+        val parsed = labels.mapNotNull { label ->
+            parseScorecardInnings(label, inner.optJSONArray(label))
+        }
+        return parsed.sortedBy { it.inningsNumber }
+    }
+
+    private fun parseScorecardInnings(label: String, arr: JSONArray?): ScorecardInnings? {
+        if (arr == null) return null
+        // "Australia 1 INN" -> team "Australia", number 1,
+        // heading "Australia 1st Innings" (website's exact rule).
+        val labelMatch = Regex("^(.*?)\\s+(\\d+)\\s+INN$", RegexOption.IGNORE_CASE)
+            .find(label.trim())
+        val teamName = labelMatch?.groupValues?.get(1)?.trim().orEmpty()
+        val number = labelMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
+        val heading = if (labelMatch != null) {
+            val ordinal = when (number) {
+                1 -> "1st"
+                2 -> "2nd"
+                3 -> "3rd"
+                else -> "${number}th"
+            }
+            "$teamName $ordinal Innings"
+        } else {
+            label
+        }
+        val batsmen = mutableListOf<ScorecardBatsman>()
+        val bowlers = mutableListOf<ScorecardBowler>()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: continue
+            val player = rowVal(row, "player")
+            if (player.isBlank()) continue
+            when (rowVal(row, "type").lowercase(Locale.US)) {
+                "batsman", "batsmen" -> parseScorecardBatsman(row, player)?.let { batsmen.add(it) }
+                "bowler", "bowlers" -> parseScorecardBowler(row, player)?.let { bowlers.add(it) }
+                else -> Unit
+            }
+        }
+        if (batsmen.isEmpty() && bowlers.isEmpty()) return null
+        var runsSum = 0
+        var dismissed = 0
+        for (b in batsmen) {
+            runsSum += b.runs.toIntOrNull() ?: 0
+            if (b.isOut) dismissed++
+        }
+        return ScorecardInnings(
+            label = label,
+            heading = heading,
+            teamName = teamName,
+            inningsNumber = number,
+            batsmen = batsmen,
+            bowlers = bowlers,
+            totalRuns = runsSum,
+            wicketsFallen = dismissed
+        )
+    }
+
+    private fun parseScorecardBatsman(row: JSONObject, player: String): ScorecardBatsman? {
+        val status = rowVal(row, "status")
+        // Website's exact rule: a status that is not "not out" /
+        // "batting" means out; "not out" stays as the muted line.
+        val isOut = status.isNotEmpty() &&
+            status.lowercase(Locale.US) !in setOf("not out", "notout", "batting", "*")
+        val dismissal = when {
+            isOut -> status
+            status.isNotEmpty() -> "not out"
+            else -> ""
+        }
+        val runs = rowVal(row, "R").ifBlank { "0" }
+        val balls = rowVal(row, "B").ifBlank { "0" }
+        var sr = rowVal(row, "SR")
+        if (sr.isBlank()) {
+            // Website derives SR from R/B when the feed omits it.
+            val r = runs.toDoubleOrNull()
+            val b = balls.toDoubleOrNull()
+            sr = if (r != null && b != null && b > 0) {
+                "%.2f".format(Locale.US, r / b * 100)
+            } else {
+                "-"
+            }
+        }
+        return ScorecardBatsman(
+            name = player,
+            dismissal = dismissal,
+            isOut = isOut,
+            runs = runs,
+            balls = balls,
+            fours = rowVal(row, "4s").ifBlank { "0" },
+            sixes = rowVal(row, "6s").ifBlank { "0" },
+            strikeRate = sr
+        )
+    }
+
+    private fun parseScorecardBowler(row: JSONObject, player: String): ScorecardBowler? {
+        val overs = rowVal(row, "O")
+        val maidens = rowVal(row, "M")
+        val runs = rowVal(row, "R")
+        val wickets = rowVal(row, "W")
+        if (overs.isBlank() && maidens.isBlank() && runs.isBlank() && wickets.isBlank()) return null
+        var econ = rowVal(row, "ER")
+        if (econ.isBlank()) {
+            // Website derives economy from overs/runs when omitted.
+            val parts = overs.split(".")
+            val balls = (parts.getOrNull(0)?.toIntOrNull() ?: 0) * 6 +
+                (parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            val r = runs.toDoubleOrNull()
+            econ = if (balls > 0 && r != null) "%.2f".format(Locale.US, r * 6 / balls) else "-"
+        }
+        return ScorecardBowler(
+            name = player,
+            overs = overs.ifBlank { "0" },
+            maidens = maidens.ifBlank { "0" },
+            runs = runs.ifBlank { "0" },
+            wickets = wickets.ifBlank { "0" },
+            economy = econ
+        )
+    }
+
+    /** One scorecard row field: JSON null/number/string all read as text. */
+    private fun rowVal(row: JSONObject, name: String): String {
+        val v = row.opt(name) ?: return ""
+        if (v === JSONObject.NULL) return ""
+        return v.toString().trim()
     }
 
     private fun parseNotices(root: JSONObject, position: String): List<SponsorNotice> {
