@@ -36,7 +36,17 @@ data class PlaybackAttempt(
     val url: String,
     val headers: Map<String, String>,
     val mimeType: String?,
-    val label: String
+    val label: String,
+    /**
+     * Protected ClearKey license endpoint for this attempt, or null
+     * for unencrypted attempts. Set ONLY when the JSON entry
+     * carries ClearKey metadata (type + key id) with NO key
+     * material — key values never enter the app; the license
+     * response goes straight into MediaDrm.
+     */
+    val drmLicenseUrl: String? = null,
+    /** Short-lived license token, memory-only, or null when unavailable. */
+    val drmToken: String? = null
 )
 
 object StreamResolver {
@@ -231,6 +241,139 @@ object StreamResolver {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** True only for foot.eplayhd.net hosts (apex or any subdomain). */
+    fun isFootHost(pageUrl: String): Boolean {
+        val host = try {
+            java.net.URL(pageUrl).host.lowercase()
+        } catch (_: Exception) {
+            return false
+        }
+        return host == "foot.eplayhd.net" || host.endsWith(".foot.eplayhd.net")
+    }
+
+    /** True only for bok.eplayhd.net hosts (apex or any subdomain). */
+    fun isBokulHost(pageUrl: String): Boolean {
+        val host = try {
+            java.net.URL(pageUrl).host.lowercase()
+        } catch (_: Exception) {
+            return false
+        }
+        return host == "bok.eplayhd.net" || host.endsWith(".bok.eplayhd.net")
+    }
+
+    /**
+     * Same-origin flat matches JSON for foot/bokul player pages
+     * (scheme + host [+ port] + "/match.json"), or null for any
+     * other host / unparseable URL. Both hosts publish a flat
+     * "matches" array whose entries carry playerUrl + streamUrl +
+     * headers, the same data the page's own player reads.
+     */
+    fun flatMatchJsonUrl(pageUrl: String): String? {
+        if (!isFootHost(pageUrl) && !isBokulHost(pageUrl)) return null
+        return try {
+            val url = java.net.URL(pageUrl)
+            val port = if (url.port != -1) ":${url.port}" else ""
+            "${url.protocol}://${url.host}$port/match.json"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * (match, server) query-param keys for a flat-JSON player URL:
+     * foot uses ?match= & ?server=, bokul uses ?m= & ?s=. Null
+     * for any other host.
+     */
+    fun flatMatchKeys(pageUrl: String): Pair<String, String>? {
+        return when {
+            isFootHost(pageUrl) -> Pair("match", "server")
+            isBokulHost(pageUrl) -> Pair("m", "s")
+            else -> null
+        }
+    }
+
+    /** Path of the private ClearKey license endpoint, next to each host's match.json. */
+    const val LICENSE_PATH = "/license.php"
+
+    /** License host when the page URL names no known source host. */
+    const val LICENSE_DEFAULT_HOST = "foot.eplayhd.net"
+
+    /**
+     * License URL for a ClearKey attempt, or null when the entry
+     * cannot be identified server-side. The endpoint lives next
+     * to the JSON the entry came from (same host as the page URL
+     * for foot/bokul; the default host for cricfoots). Query
+     * params name the source + entry (slugs, never secrets) so
+     * the endpoint can look the keys up server-side. The caller
+     * must have verified the entry carries metadata only — this
+     * helper never inspects key material.
+     */
+    fun drmLicenseUrlFor(pageUrl: String): String? {
+        val keys = flatMatchKeys(pageUrl)
+        val params = queryParamsOf(pageUrl)
+        val (hostKey, matchSlug, serverSlug) = when {
+            keys != null -> {
+                val match = params[keys.first]?.takeIf { it.isNotEmpty() } ?: return null
+                val server = params[keys.second]?.takeIf { it.isNotEmpty() } ?: return null
+                val host = when {
+                    isFootHost(pageUrl) -> "foot"
+                    isBokulHost(pageUrl) -> "bokul"
+                    else -> return null
+                }
+                Triple(host, match, server)
+            }
+            isCricfootsHost(pageUrl) -> {
+                val (match, server) = matchAndServerSlugs(pageUrl) ?: return null
+                Triple("cricfoots", match, server)
+            }
+            else -> return null
+        }
+        // Foot/bokul license endpoints live next to their own
+        // match.json; cricfoots entries use the default host.
+        val host = if (isFootHost(pageUrl) || isBokulHost(pageUrl)) {
+            try {
+                java.net.URL(pageUrl).host
+            } catch (_: Exception) {
+                LICENSE_DEFAULT_HOST
+            }.takeIf { it.isNotBlank() } ?: LICENSE_DEFAULT_HOST
+        } else {
+            LICENSE_DEFAULT_HOST
+        }
+        val enc = { value: String ->
+            java.net.URLEncoder.encode(value, "UTF-8")
+        }
+        return "https://$host$LICENSE_PATH?host=${enc(hostKey)}" +
+            "&match=${enc(matchSlug)}&server=${enc(serverSlug)}"
+    }
+
+    /**
+     * Decoded query params of a URL (first occurrence wins), or an
+     * empty map for an unparseable URL / absent query. Used by the
+     * flat-JSON match fallback; the cricfoots slug path keeps its
+     * own parsing unchanged.
+     */
+    fun queryParamsOf(rawUrl: String): Map<String, String> {
+        val url = try {
+            java.net.URL(rawUrl)
+        } catch (_: Exception) {
+            return emptyMap()
+        }
+        val params = LinkedHashMap<String, String>()
+        val query = url.query
+        if (query.isNullOrEmpty()) return params
+        for (part in query.split('&')) {
+            if (part.isEmpty()) continue
+            val eq = part.indexOf('=')
+            val rawKey = if (eq >= 0) part.substring(0, eq) else part
+            val rawValue = if (eq >= 0) part.substring(eq + 1) else ""
+            val key = decodeUrlComponent(rawKey)
+            if (key.isNotEmpty() && !params.containsKey(key)) {
+                params[key] = decodeUrlComponent(rawValue)
+            }
+        }
+        return params
     }
 
     /**
