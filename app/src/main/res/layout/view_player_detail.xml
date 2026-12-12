@@ -6,6 +6,7 @@
      backgrounds are set in code (Stitch tokens), as in the home
      card. The header card markup is inlined here. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -162,19 +163,25 @@
                                 android:textStyle="bold" />
                         </LinearLayout>
 
-                        <HorizontalScrollView
+                        <!-- Server chips wrap to the next line like the
+                             website's server buttons: no horizontal
+                             scroll, every chip visible. The row gap
+                             comes from ChipGroup spacing; the per-chip
+                             end margin set in code is kept. -->
+                        <LinearLayout
                             android:id="@+id/detailServerScroll"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:scrollbars="none">
+                            android:orientation="vertical">
 
-                            <LinearLayout
+                            <com.google.android.material.chip.ChipGroup
                                 android:id="@+id/detailServerChips"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:orientation="horizontal" />
-                        </HorizontalScrollView>
+                                app:chipSpacingHorizontal="0dp"
+                                app:chipSpacingVertical="8dp" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/detailServersLoadingText"
