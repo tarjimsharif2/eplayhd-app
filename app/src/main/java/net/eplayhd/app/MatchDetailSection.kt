@@ -16,6 +16,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -97,6 +98,10 @@ class MatchDetailSection(
     private var completedFinalRefreshDone: Boolean = false
     private var secondsCounter: Int = 0
     private var currentTab: Int = 0
+    /** Playing XI / squad team switch selection (0 = team A, 1 = team B).
+     * Kept across poll re-renders so a tap survives refetches, like the
+     * website's tab state; the website defaults to the first team. */
+    private var xiSelectedTeam: Int = 0
     private var loadSeq: Int = 0
     private var detailDone: Boolean = false
     private var serversDone: Boolean = false
@@ -1700,8 +1705,10 @@ class MatchDetailSection(
             )
             panel.addView(buildBenchColumns(aList, bList, m))
         } else {
-            // No formation / roles: list view, same as render_playing_xi.
+            // No formation / roles: list view, same as render_playing_xi
+            // (including its legend footer, as the website returns it).
             panel.addView(buildXiListView(aList, bList, m, footballFallback = true))
+            panel.addView(legendView())
         }
     }
 
@@ -1922,6 +1929,10 @@ class MatchDetailSection(
         return stack
     }
 
+    /** Football bench lists below the pitch. The website's bench grid
+     * is single-column on phone widths (grid md:grid-cols-2), so each
+     * team's list is FULL WIDTH, stacked vertically — the old
+     * side-by-side columns squeezed names into "…" truncation. */
     private fun buildBenchColumns(
         aList: List<PlayingXiPlayer>,
         bList: List<PlayingXiPlayer>,
@@ -1933,14 +1944,18 @@ class MatchDetailSection(
             return View(activity).apply { visibility = View.GONE }
         }
         val columns = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
         }
         columns.addView(benchColumn(m.teamA, aBench).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         })
         columns.addView(benchColumn(m.teamB, bBench).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
         })
         return columns
     }
@@ -2017,8 +2032,11 @@ class MatchDetailSection(
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
         val fallback = TextView(activity).apply {
-            text = if (cricketStyle) nameInitials(player.name)
-                else player.role.firstOrNull()?.uppercase().orEmpty().ifBlank { "P" }
+            // Name initials in every list view (website list-view
+            // convention). The old role-initial fallback made every
+            // football sub show a uniform "S" (role "SUB") with no
+            // photo, hiding which player the row was.
+            text = nameInitials(player.name)
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -2043,8 +2061,10 @@ class MatchDetailSection(
             textSize = 12f
             setTextColor(Color.parseColor("#F1F5F9"))
             setPadding(dp(8), 0, dp(4), 0)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // Full names always: wrap to a second line, never "…".
+            // (The old single-line ellipsis truncated subs like
+            // "Pablo Cuñat" in the narrow side-by-side columns.)
+            maxLines = 2
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         row.addView(nameView)
@@ -2296,7 +2316,14 @@ class MatchDetailSection(
         }
     }
 
-    /** List view shared by the football fallback and the cricket XI. */
+    /** List view shared by the football fallback and the cricket XI.
+     * Mirrors the website's team switch (render_playing_xi): a caption,
+     * a segmented pill bar with the FULL team names, and one team's
+     * lists visible at a time. The website animates panels with
+     * xiPanelIn (.28s fade + rise); switching here runs the same
+     * .28s alpha/translation animation on the newly shown panel.
+     * Poll re-renders keep the selected team and show it without
+     * re-animating. */
     private fun buildXiListView(
         aList: List<PlayingXiPlayer>,
         bList: List<PlayingXiPlayer>,
@@ -2306,42 +2333,135 @@ class MatchDetailSection(
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
         }
-        for ((team, list) in listOf(m.teamA to aList, m.teamB to bList)) {
-            val xi = PitchLineup.starters(list)
-            val bench = PitchLineup.bench(list)
-            if (xi.isEmpty() && bench.isEmpty()) continue
-            val head = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(10), 0, dp(4))
-            }
-            val logo = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
-            }
-            ImageLoader.load(team.logoUrl, logo, null, "", 64)
-            head.addView(logo)
-            head.addView(TextView(activity).apply {
-                text = "${team.name} (${xi.size + bench.size})"
-                textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#F1F5F9"))
-                setPadding(dp(8), 0, 0, 0)
-            })
-            container.addView(head)
-            if (xi.isNotEmpty()) {
-                container.addView(listHeading("Playing XI (${xi.size})"))
-                for ((idx, player) in xi.withIndex()) {
-                    container.addView(xiListRow(player, footballFallback, idx + 1))
-                }
-            }
-            if (bench.isNotEmpty()) {
-                container.addView(listHeading(if (xi.isNotEmpty()) "Bench (${bench.size})" else "Full Squad (${bench.size})"))
-                for ((idx, player) in bench.withIndex()) {
-                    container.addView(xiListRow(player, footballFallback, idx + 1))
-                }
-            }
+        container.addView(TextView(activity).apply {
+            text = "👥 Choose a team to view its squad"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(2), 0, dp(8))
+        })
+        val panelA = buildXiTeamPanel(m.teamA, aList, footballFallback)
+        val panelB = buildXiTeamPanel(m.teamB, bList, footballFallback)
+        val bar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(COLOR_SURFACE_CONTAINER_HIGH, 999f, COLOR_OUTLINE_VARIANT, dp(1))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(4) }
+        }
+        val btnA = xiSwitchButton(m.teamA.name.ifBlank { "Team A" })
+        val btnB = xiSwitchButton(m.teamB.name.ifBlank { "Team B" })
+        (btnA.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4)
+        bar.addView(btnA)
+        bar.addView(btnB)
+        container.addView(bar)
+        container.addView(panelA)
+        container.addView(panelB)
+        fun applySelection(selected: Int, animate: Boolean) {
+            styleXiSwitchButton(btnA, selected == 0)
+            styleXiSwitchButton(btnB, selected == 1)
+            val show = if (selected == 0) panelA else panelB
+            val hide = if (selected == 0) panelB else panelA
+            hide.visibility = View.GONE
+            show.visibility = View.VISIBLE
+            if (animate) animateXiPanel(show)
+        }
+        applySelection(xiSelectedTeam, animate = false)
+        btnA.setOnClickListener {
+            if (xiSelectedTeam != 0) { xiSelectedTeam = 0; applySelection(0, animate = true) }
+        }
+        btnB.setOnClickListener {
+            if (xiSelectedTeam != 1) { xiSelectedTeam = 1; applySelection(1, animate = true) }
         }
         return container
+    }
+
+    /** One switch button: full team name, single line, website
+     * truncate behaviour for over-long names. Press feedback mirrors
+     * the website's active:scale-[0.97]. */
+    private fun xiSwitchButton(label: String): TextView {
+        return TextView(activity).apply {
+            text = label
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnTouchListener { v, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> { v.scaleX = 0.97f; v.scaleY = 0.97f }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.scaleX = 1f; v.scaleY = 1f }
+                }
+                false
+            }
+        }
+    }
+
+    private fun styleXiSwitchButton(button: TextView, selected: Boolean) {
+        if (selected) {
+            button.background = roundedBg(Color.parseColor("#FF7A2F"), 999f)
+            button.setTextColor(Color.WHITE)
+        } else {
+            button.background = null
+            button.setTextColor(Color.parseColor("#94A3B8"))
+        }
+    }
+
+    /** Website xiPanelIn keyframes: .28s fade + 5px rise. */
+    private fun animateXiPanel(panel: View) {
+        panel.alpha = 0f
+        panel.translationY = dp(5).toFloat()
+        panel.animate().alpha(1f).translationY(0f).setDuration(280).start()
+    }
+
+    /** One team's lists inside the switch: logo + name + count heading,
+     * then PLAYING XI / BENCH (or FULL SQUAD) lists, website order.
+     * The heading renders even when the team has no rows, as the
+     * website's render_team does. */
+    private fun buildXiTeamPanel(
+        team: FeedTeam,
+        list: List<PlayingXiPlayer>,
+        footballFallback: Boolean
+    ): View {
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val xi = PitchLineup.starters(list)
+        val bench = PitchLineup.bench(list)
+        val head = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        val logo = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+        }
+        ImageLoader.load(team.logoUrl, logo, null, "", 64)
+        head.addView(logo)
+        head.addView(TextView(activity).apply {
+            text = "${team.name} (${xi.size + bench.size})"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setPadding(dp(8), 0, 0, 0)
+        })
+        panel.addView(head)
+        if (xi.isNotEmpty()) {
+            panel.addView(listHeading("Playing XI (${xi.size})"))
+            for ((idx, player) in xi.withIndex()) {
+                panel.addView(xiListRow(player, footballFallback, idx + 1))
+            }
+        }
+        if (bench.isNotEmpty()) {
+            panel.addView(listHeading(if (xi.isNotEmpty()) "Bench (${bench.size})" else "Full Squad (${bench.size})"))
+            for ((idx, player) in bench.withIndex()) {
+                panel.addView(xiListRow(player, footballFallback, idx + 1))
+            }
+        }
+        return panel
     }
 
     private fun listHeading(text: String): View {
