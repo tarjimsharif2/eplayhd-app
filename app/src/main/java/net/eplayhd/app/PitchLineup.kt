@@ -303,6 +303,23 @@ object PitchLineup {
     }
 
     /**
+     * Mirror of the list-view role_kind() in render_playing_xi():
+     * allrounder / keeper / bowler / batsman, else "". Order
+     * matters: all-rounder first, keeper before bowler/batsman.
+     */
+    fun roleKind(role: String?): String {
+        val r = (role ?: "").lowercase()
+        if (r.isEmpty()) return ""
+        if (r.contains("all") || r.contains("rounder")) return "allrounder"
+        if (r.contains("wk") || r.contains("keep")) return "keeper"
+        if (r.contains("bowl") || r.contains("spin") || r.contains("fast") ||
+            r.contains("pacer") || r.contains("seam") || r.contains("swing")
+        ) return "bowler"
+        if (r.contains("bat") || r.contains("open")) return "batsman"
+        return ""
+    }
+
+    /**
      * Mirror of the list-view role_label() in render_playing_xi():
      * AR / Fast / Spin / Bowl / Open / Bat / WK, else the first word
      * (max 5 chars), else "".
