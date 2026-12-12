@@ -1978,7 +1978,10 @@ class MatchDetailSection(
     private fun benchRow(
         player: PlayingXiPlayer,
         showRoleChip: Boolean,
-        roleChipText: String
+        roleChipText: String,
+        orderNumber: Int? = null,
+        roleKind: String = "",
+        cricketStyle: Boolean = false
     ): View {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1990,8 +1993,21 @@ class MatchDetailSection(
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(2) }
         }
+        if (orderNumber != null) {
+            row.addView(TextView(activity).apply {
+                text = if (orderNumber < 10) "0$orderNumber" else "$orderNumber"
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#94A3B8"))
+                layoutParams = LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                }
+            })
+        }
+        val avatarSize = if (cricketStyle) dp(44) else dp(36)
         val avatarWrap = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            layoutParams = LinearLayout.LayoutParams(avatarSize, avatarSize)
             background = ovalBg(COLOR_SURFACE_CONTAINER_HIGH)
         }
         val avatar = ImageView(activity).apply {
@@ -2001,7 +2017,8 @@ class MatchDetailSection(
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
         val fallback = TextView(activity).apply {
-            text = player.role.firstOrNull()?.uppercase().orEmpty().ifBlank { "P" }
+            text = if (cricketStyle) nameInitials(player.name)
+                else player.role.firstOrNull()?.uppercase().orEmpty().ifBlank { "P" }
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -2035,15 +2052,49 @@ class MatchDetailSection(
         if (player.isViceCaptain) row.addView(miniBadge("VC", "#3B82F6"))
         if (player.isWicketKeeper) row.addView(miniBadge("WK", "#10B981"))
         if (showRoleChip && roleChipText.isNotBlank()) {
-            row.addView(TextView(activity).apply {
-                text = roleChipText
+            row.addView(rolePillView(roleChipText, roleKind))
+        }
+        return row
+    }
+
+    /** Initials from the first letters of the first two name words
+     * (website avatar fallback), else "P". */
+    private fun nameInitials(name: String): String {
+        val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val initials = words.take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
+        return initials.ifBlank { "P" }
+    }
+
+    /** Role pill, website role_pill() rule: kind-coloured pill with a
+     * bat/ball/both/keeper icon for cricket kinds, else the plain
+     * muted pill (football rows and unknown roles). */
+    private fun rolePillView(chipText: String, kind: String): View {
+        val style = when (kind) {
+            "batsman" -> Triple("🏏", "#34D399", "#2610B981" to "#4D10B981")
+            "bowler" -> Triple("⚾", "#FB7185", "#26F43F5E" to "#4DF43F5E")
+            "allrounder" -> Triple("🏏⚾", "#FBBF24", "#26F59E0B" to "#4DF59E0B")
+            "keeper" -> Triple("🧤", "#38BDF8", "#260EA5E9" to "#4D0EA5E9")
+            else -> null
+        }
+        if (style == null) {
+            return TextView(activity).apply {
+                text = chipText
                 textSize = 8f
                 setTextColor(Color.parseColor("#94A3B8"))
                 setPadding(dp(6), dp(2), dp(6), dp(2))
                 background = roundedBg(COLOR_SURFACE_CONTAINER_HIGH, dp(4).toFloat())
-            })
+            }
         }
-        return row
+        val (icon, textHex, colors) = style
+        val (bgHex, borderHex) = colors
+        return TextView(activity).apply {
+            text = "$icon $chipText"
+            textSize = 8f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(textHex))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            background = roundedBg(Color.parseColor(bgHex), 999f, Color.parseColor(borderHex), dp(1))
+        }
     }
 
     private fun miniBadge(text: String, colorHex: String): View {
@@ -2167,15 +2218,19 @@ class MatchDetailSection(
             root.findViewById<TextView>(R.id.detailXiTitle).text = "Playing XI"
             root.findViewById<TextView>(R.id.detailXiSubtitle).text = "Starting lineup for both teams"
             lists.addView(listHeading("Players (${playingXi.size})"))
-            for (player in playingXi) {
+            for ((idx, player) in playingXi.withIndex()) {
                 lists.addView(
                     benchRow(
                         player,
                         showRoleChip = true,
-                        roleChipText = PitchLineup.roleLabel(player.role).ifBlank { player.role }
+                        roleChipText = xiChipText(player),
+                        orderNumber = idx + 1,
+                        roleKind = PitchLineup.roleKind(player.role),
+                        cricketStyle = true
                     )
                 )
             }
+            lists.addView(legendView())
             return
         }
         val hasXi = PitchLineup.starters(aList).isNotEmpty() || PitchLineup.starters(bList).isNotEmpty()
@@ -2183,6 +2238,62 @@ class MatchDetailSection(
         root.findViewById<TextView>(R.id.detailXiSubtitle).text =
             if (hasXi) "Starting lineup for both teams" else "Squad players for both teams"
         lists.addView(buildXiListView(aList, bList, m, footballFallback = false))
+        if (aList.isNotEmpty() || bList.isNotEmpty()) {
+            lists.addView(legendView())
+        }
+    }
+
+    /** Cricket role-chip text, website role_pill() rule: the short
+     * label for a known kind, else the raw role (max 12 chars). */
+    private fun xiChipText(player: PlayingXiPlayer): String {
+        if (PitchLineup.roleKind(player.role).isNotEmpty()) {
+            return PitchLineup.roleLabel(player.role).ifBlank { player.role }
+        }
+        return player.role.take(12)
+    }
+
+    /** Legend footer, mirroring the website section's legend row. */
+    private fun legendView(): View {
+        val wrap = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        wrap.addView(TextView(activity).apply {
+            text = "LEGEND"
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, dp(6))
+        })
+        val row1 = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row1.addView(legendPill("🏏", "Bat", "#34D399", "#2610B981", "#4D10B981"))
+        row1.addView(legendPill("⚾", "Bowl", "#FB7185", "#26F43F5E", "#4DF43F5E"))
+        val row2 = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        row2.addView(legendPill("🏏⚾", "All-Rounder", "#FBBF24", "#26F59E0B", "#4DF59E0B"))
+        row2.addView(legendPill("🧤", "Wicket-Keeper", "#38BDF8", "#260EA5E9", "#4D0EA5E9"))
+        wrap.addView(row1)
+        wrap.addView(row2)
+        return wrap
+    }
+
+    private fun legendPill(icon: String, label: String, textHex: String, bgHex: String, borderHex: String): View {
+        return TextView(activity).apply {
+            text = "$icon $label"
+            textSize = 10f
+            setTextColor(Color.parseColor(textHex))
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = roundedBg(Color.parseColor(bgHex), 999f, Color.parseColor(borderHex), dp(1))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+        }
     }
 
     /** List view shared by the football fallback and the cricket XI. */
@@ -2219,14 +2330,14 @@ class MatchDetailSection(
             container.addView(head)
             if (xi.isNotEmpty()) {
                 container.addView(listHeading("Playing XI (${xi.size})"))
-                for (player in xi) {
-                    container.addView(xiListRow(player, footballFallback))
+                for ((idx, player) in xi.withIndex()) {
+                    container.addView(xiListRow(player, footballFallback, idx + 1))
                 }
             }
             if (bench.isNotEmpty()) {
                 container.addView(listHeading(if (xi.isNotEmpty()) "Bench (${bench.size})" else "Full Squad (${bench.size})"))
-                for (player in bench) {
-                    container.addView(xiListRow(player, footballFallback))
+                for ((idx, player) in bench.withIndex()) {
+                    container.addView(xiListRow(player, footballFallback, idx + 1))
                 }
             }
         }
@@ -2242,15 +2353,21 @@ class MatchDetailSection(
         }
     }
 
-    private fun xiListRow(player: PlayingXiPlayer, footballFallback: Boolean): View {
+    private fun xiListRow(player: PlayingXiPlayer, footballFallback: Boolean, orderNumber: Int): View {
         // The list view shows the full role text for football rows
-        // (site rule); cricket rows show the short roleLabel() form.
-        val chipText = if (footballFallback) {
-            player.role
-        } else {
-            PitchLineup.roleLabel(player.role).ifBlank { player.role }
+        // (site rule); cricket rows show the short roleLabel() form
+        // with the kind-coloured icon pill.
+        if (footballFallback) {
+            return benchRow(player, showRoleChip = true, roleChipText = player.role)
         }
-        return benchRow(player, showRoleChip = true, roleChipText = chipText)
+        return benchRow(
+            player,
+            showRoleChip = true,
+            roleChipText = xiChipText(player),
+            orderNumber = orderNumber,
+            roleKind = PitchLineup.roleKind(player.role),
+            cricketStyle = true
+        )
     }
 
     // ---- innings scorecard ----
