@@ -72,6 +72,9 @@ class MainActivity : AppCompatActivity(), AppUpdate.ForceUpdateHost {
     private var forceUpdateActive = false
     private var forceUpdateApkUrl: String? = null
     private var forceUpdateLatest: String? = null
+    private var forceUpdateApkSize: Long = -1L
+    private var forceUpdateLatestCode: Int = 0
+    private var forceUpdateCurrentCode: Int = 0
     private var forceUpdateDownloading = false
 
     // ---- Native home (Phase 1) ----
@@ -130,17 +133,37 @@ class MainActivity : AppCompatActivity(), AppUpdate.ForceUpdateHost {
     }
 
     /** Full-screen forced-update block: covers the whole activity. */
-    override fun showForceUpdate(apkUrl: String, latestVersion: String, changelog: String) {
+    override fun showForceUpdate(
+        apkUrl: String,
+        latestVersion: String,
+        changelog: String,
+        latestVersionCode: Int,
+        apkSizeBytes: Long,
+        currentVersion: String,
+        currentVersionCode: Int
+    ) {
         forceUpdateActive = true
         forceUpdateApkUrl = apkUrl
         forceUpdateLatest = latestVersion
+        forceUpdateApkSize = apkSizeBytes
+        forceUpdateLatestCode = latestVersionCode
+        forceUpdateCurrentCode = currentVersionCode
         forceUpdateDownloading = false
         binding.updateBlockMessage.text =
             if (changelog.isNotBlank()) changelog
             else "A new version of ePlayHD is available. Update to continue."
+        binding.updateBlockVersion.text =
+            if (currentVersion.isNotBlank()) "v$currentVersion → v$latestVersion"
+            else "New version v$latestVersion"
         binding.updateBlockStatus.visibility = View.GONE
+        binding.updateBlockStatus.setTextColor(getColor(R.color.text_secondary))
+        binding.updateBlockProgress.visibility = View.GONE
+        binding.updateBlockProgress.isIndeterminate = false
+        binding.updateBlockProgress.progress = 0
+        binding.updateBlockProgressText.visibility = View.GONE
         binding.updateBlockButton.text = "Update"
         binding.updateBlockButton.isEnabled = true
+        binding.updateBlockButton.alpha = 1f
         binding.updateBlockView.visibility = View.VISIBLE
         binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
     }
@@ -150,28 +173,84 @@ class MainActivity : AppCompatActivity(), AppUpdate.ForceUpdateHost {
         forceUpdateActive = false
         forceUpdateApkUrl = null
         forceUpdateLatest = null
+        forceUpdateApkSize = -1L
+        forceUpdateLatestCode = 0
+        forceUpdateCurrentCode = 0
         forceUpdateDownloading = false
+        binding.updateBlockProgress.visibility = View.GONE
+        binding.updateBlockProgressText.visibility = View.GONE
         binding.updateBlockView.visibility = View.GONE
         binding.drawerLayout.closeDrawer(GravityCompat.START)
         binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
     }
 
-    /** Block-screen Update/Retry: download, open the installer, stay blocked on failure. */
+    /** Block-screen Update/Retry: in-app download with progress, then the installer. */
     private fun onForceUpdateButton() {
         if (forceUpdateDownloading) return
         val apkUrl = forceUpdateApkUrl ?: return
         val latest = forceUpdateLatest ?: ""
         forceUpdateDownloading = true
         binding.updateBlockButton.isEnabled = false
+        binding.updateBlockButton.alpha = 0.5f
         binding.updateBlockButton.text = "Downloading…"
         binding.updateBlockStatus.visibility = View.GONE
-        AppUpdate.downloadAndInstall(this, apkUrl, latest) {
-            forceUpdateDownloading = false
-            binding.updateBlockStatus.text = "Download failed. Check your connection and try again."
-            binding.updateBlockStatus.visibility = View.VISIBLE
-            binding.updateBlockButton.text = "Retry"
-            binding.updateBlockButton.isEnabled = true
-        }
+        binding.updateBlockStatus.setTextColor(getColor(R.color.text_secondary))
+        binding.updateBlockProgress.isIndeterminate = false
+        binding.updateBlockProgress.progress = 0
+        binding.updateBlockProgress.visibility = View.VISIBLE
+        binding.updateBlockProgressText.text = "Preparing download…"
+        binding.updateBlockProgressText.visibility = View.VISIBLE
+        AppUpdate.downloadWithProgress(
+            this,
+            apkUrl,
+            latest,
+            forceUpdateApkSize,
+            object : AppUpdate.UpdateDownloadListener {
+                override fun onProgress(bytesDownloaded: Long, totalBytes: Long) {
+                    if (totalBytes > 0) {
+                        binding.updateBlockProgress.isIndeterminate = false
+                        binding.updateBlockProgress.progress =
+                            ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                        binding.updateBlockProgressText.text =
+                            "${binding.updateBlockProgress.progress}% • " +
+                                "${formatMb(bytesDownloaded)} / ${formatMb(totalBytes)}"
+                    } else {
+                        binding.updateBlockProgress.isIndeterminate = true
+                        binding.updateBlockProgressText.text =
+                            "${formatMb(bytesDownloaded)} downloaded…"
+                    }
+                }
+
+                override fun onVerifying() {
+                    binding.updateBlockProgress.isIndeterminate = true
+                    binding.updateBlockProgressText.text = "Verifying update…"
+                    binding.updateBlockButton.text = "Verifying…"
+                }
+
+                override fun onInstalling() {
+                    forceUpdateDownloading = false
+                    binding.updateBlockProgressText.text = "Opening installer…"
+                    binding.updateBlockButton.text = "Installing…"
+                }
+
+                override fun onFailed(message: String) {
+                    forceUpdateDownloading = false
+                    binding.updateBlockProgress.visibility = View.GONE
+                    binding.updateBlockProgressText.visibility = View.GONE
+                    binding.updateBlockStatus.text = message
+                    binding.updateBlockStatus.setTextColor(getColor(R.color.live))
+                    binding.updateBlockStatus.visibility = View.VISIBLE
+                    binding.updateBlockButton.text = "Retry"
+                    binding.updateBlockButton.isEnabled = true
+                    binding.updateBlockButton.alpha = 1f
+                }
+            }
+        )
+    }
+
+    private fun formatMb(bytes: Long): String {
+        val mb = bytes / 1_048_576.0
+        return if (mb >= 10) "${mb.toInt()} MB" else String.format("%.1f MB", mb)
     }
 
     /** Show the native home; fetch the feed if it has never loaded. */
