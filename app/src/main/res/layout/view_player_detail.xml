@@ -179,7 +179,7 @@
                                 android:id="@+id/detailServerChips"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                app:chipSpacingHorizontal="0dp"
+                                app:chipSpacingHorizontal="8dp"
                                 app:chipSpacingVertical="8dp" />
                         </LinearLayout>
 
@@ -875,29 +875,42 @@
                             android:layout_marginTop="12dp"
                             android:orientation="horizontal">
 
+                            <!-- Content-sized pill buttons like the website's
+                                 tab row (px-4, flex gap-2): the old equal
+                                 thirds squeezed "Substitutions" into a
+                                 mid-word break ("SUBSTITUTIO NS"). -->
                             <Button
                                 android:id="@+id/detailTabLineups"
-                                android:layout_width="0dp"
+                                android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:maxLines="1"
                                 android:text="Lineups"
                                 android:textSize="12sp" />
 
                             <Button
                                 android:id="@+id/detailTabGoals"
-                                android:layout_width="0dp"
+                                android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
-                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:maxLines="1"
                                 android:text="Goals"
                                 android:textSize="12sp" />
 
                             <Button
                                 android:id="@+id/detailTabSubs"
-                                android:layout_width="0dp"
+                                android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
-                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:maxLines="1"
                                 android:text="Substitutions"
                                 android:textSize="12sp" />
                         </LinearLayout>
