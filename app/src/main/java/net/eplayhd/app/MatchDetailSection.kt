@@ -78,12 +78,12 @@ class MatchDetailSection(
 
     /**
      * Scorecard innings the user expanded, by raw feed label.
-     * Until the user toggles a bar, the last (current) innings is
-     * expanded by default; once touched, the set is the user's
-     * choice and survives refetches while its labels still exist.
+     * All bars start collapsed (website parity: no innings is
+     * expanded beforehand); once the user toggles a bar, the
+     * set is the user's choice and survives refetches while
+     * its labels still exist.
      */
     private val expandedScorecardLabels = LinkedHashSet<String>()
-    private var scorecardExpandTouched: Boolean = false
 
     private var servers: List<FeedServerInfo> = emptyList()
     private var activeServerId: String = ""
@@ -1233,14 +1233,10 @@ class MatchDetailSection(
             addScoreTable(container, "Bowlers", score.bowlers)
             return
         }
-        // Prune expanded labels that no longer exist; until the user
-        // toggles a bar, the last (current) innings is expanded.
+        // Prune expanded labels that no longer exist. All bars
+        // start collapsed; only bars the user tapped expand.
         expandedScorecardLabels.retainAll(innings.map { it.label }.toSet())
-        val expanded = if (scorecardExpandTouched) {
-            expandedScorecardLabels.toSet()
-        } else {
-            setOf(innings.last().label)
-        }
+        val expanded = expandedScorecardLabels.toSet()
         val topGap = View(activity).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(12)
@@ -1251,7 +1247,6 @@ class MatchDetailSection(
             val overs = inningsOvers(inn, score)
             val isExpanded = inn.label in expanded
             container.addView(scorecardBar(inn, overs, isExpanded) {
-                scorecardExpandTouched = true
                 if (isExpanded) expandedScorecardLabels.remove(inn.label)
                 else expandedScorecardLabels.add(inn.label)
                 renderScorecardTables(container, score)
