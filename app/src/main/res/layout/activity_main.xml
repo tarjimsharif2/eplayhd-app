@@ -485,7 +485,10 @@
          draws above the content, the header, the bottom nav and the
          drawer itself. Shown only when the panel forces an update:
          Back is ignored while it is visible and the drawer is locked
-         closed. Touches are swallowed so nothing underneath is usable. -->
+         closed. Touches are swallowed so nothing underneath is usable.
+         The download runs inside the app: the progress bar, the
+         downloaded/total sizes and the status line all live on this
+         screen (see MainActivity.onForceUpdateButton). -->
     <LinearLayout
         android:id="@+id/updateBlockView"
         android:layout_width="match_parent"
@@ -498,13 +501,13 @@
         android:padding="32dp"
         android:visibility="gone">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="ePlayHD"
-            android:textColor="@color/primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+        <ImageView
+            android:id="@+id/updateBlockLogo"
+            android:layout_width="240dp"
+            android:layout_height="80dp"
+            android:contentDescription="ePlayHD logo"
+            android:scaleType="fitCenter"
+            android:src="@drawable/app_logo" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -512,16 +515,69 @@
             android:layout_marginTop="16dp"
             android:text="Update required"
             android:textColor="@color/text_primary"
-            android:textSize="20sp"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/updateBlockMessage"
+            android:id="@+id/updateBlockVersion"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:gravity="center"
-            android:textColor="@color/text_primary" />
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_search_pill"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="8dp"
+            android:text="v1.2.14 → v1.2.17"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_notification_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="WHAT'S NEW"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/updateBlockMessage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:lineSpacingExtra="4dp"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/updateBlockProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="@color/surface_container_highest"
+            android:progressTint="@color/primary"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/updateBlockProgressText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/updateBlockStatus"
@@ -530,13 +586,19 @@
             android:layout_marginTop="12dp"
             android:gravity="center"
             android:textColor="@color/text_secondary"
+            android:textSize="14sp"
             android:visibility="gone" />
 
         <Button
             android:id="@+id/updateBlockButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="220dp"
+            android:layout_height="52dp"
             android:layout_marginTop="24dp"
-            android:text="Update" />
+            android:background="@drawable/bg_update_button"
+            android:text="Update"
+            android:textAllCaps="true"
+            android:textColor="@color/on_primary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </androidx.drawerlayout.widget.DrawerLayout>
