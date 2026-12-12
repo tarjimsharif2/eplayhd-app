@@ -1207,7 +1207,11 @@ class HomeAdapter(
                 formatBadge.setTextColor(Color.WHITE)
                 if (fmtKey == "test" && m.effectiveStatus != "upcoming") {
                     testDayBadge.visibility = View.VISIBLE
-                    testDayBadge.text = "Day ${m.testDay ?: 1}"
+                    // Freshest day first: the feed's test_day_effective
+                    // (website test_state API day), then the stored
+                    // test_day; the 1 default only fires when the feed
+                    // carries no day at all, as before.
+                    testDayBadge.text = "Day ${m.testDayEffective ?: m.testDay ?: 1}"
                     val gradient = GradientDrawable(
                         GradientDrawable.Orientation.LEFT_RIGHT,
                         intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EA580C"))
@@ -1315,8 +1319,12 @@ class HomeAdapter(
             ImageLoader.load(m.teamB.logoUrl, logoB, initialsB, m.teamB.initials)
             nameA.text = m.teamA.name
             nameB.text = m.teamB.name
-            val showA = m.showScores && m.scoreAParts != null
-            val showB = m.showScores && m.scoreBParts != null
+            // Website card rule (render_match_card): Tests never show
+            // the big per-team totals under the names — the innings
+            // lines below are the score display. Other formats keep
+            // the under-name scores exactly as before.
+            val showA = m.showScores && m.scoreAParts != null && fmtKey != "test"
+            val showB = m.showScores && m.scoreBParts != null && fmtKey != "test"
             scoreTextA.visibility = if (showA) View.VISIBLE else View.GONE
             oversTextA.visibility = if (showA && m.scoreAParts?.oversFormatted != null) View.VISIBLE else View.GONE
             scoreTextB.visibility = if (showB) View.VISIBLE else View.GONE
