@@ -209,12 +209,14 @@ data class MatchDetailData(
         }
 
     /** Non-football Playing XI gate, exact port from pages/match.php:
-     * rendered only when show_playing_xi is set. When the column is
-     * absent from the feed entirely, rows that exist are shown. */
+     * rendered when show_playing_xi OR lineup_announced is set (every
+     * auto-sync script sets lineup_announced only). When neither
+     * column is present in the feed at all, rows that exist are shown. */
     val showPlayingXi: Boolean
         get() {
-            if (!matchJson.has("show_playing_xi")) return playingXi.isNotEmpty()
-            return MatchDetailFeed.boolOrFalse(matchJson, "show_playing_xi")
+            if (!matchJson.has("show_playing_xi") && !matchJson.has("lineup_announced")) return playingXi.isNotEmpty()
+            return MatchDetailFeed.boolOrFalse(matchJson, "show_playing_xi") ||
+                MatchDetailFeed.boolOrFalse(matchJson, "lineup_announced")
         }
 
     val matchDate: String get() = MatchDetailFeed.strOrEmpty(matchJson, "match_date")
