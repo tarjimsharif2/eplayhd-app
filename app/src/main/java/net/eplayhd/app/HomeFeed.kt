@@ -102,6 +102,8 @@ data class FeedMatch(
     val resultMargin: String?,
     val tossWinnerName: String,
     val tossDecision: String,
+    /** Raw API toss sentence (feed toss_text), "" when the feed has none. */
+    val tossText: String,
     val teamA: FeedTeam,
     val teamB: FeedTeam,
     val tournament: FeedTournamentInfo?,
@@ -110,6 +112,10 @@ data class FeedMatch(
     val isCricket: Boolean,
     val isFootball: Boolean,
     val testDay: Int?,
+    /** Freshest Test day (feed test_day_effective): the website's
+     * test_state API day parsed from the stored api_score status
+     * text, else the stored test_day. Null on old feeds. */
+    val testDayEffective: Int?,
     val innings: List<FeedInnings>,
     val webUrl: String,
     val matchLink: String,
@@ -196,6 +202,24 @@ data class HomeFeedData(
 )
 
 object HomeFeed {
+
+    /**
+     * Parses an API toss sentence ("Australia, elected to bat first",
+     * the website's api_toss text from match_api_scores) into winner
+     * + decision ("bat"/"bowl"). Null when the text is not in that
+     * shape — the coin chip then stays hidden; nothing is guessed.
+     * Shared by the home card (toss_text) and the stream page
+     * (api_score.toss), so both parse the website's sentence the
+     * same way.
+     */
+    fun parseTossSentence(raw: String): Pair<String, String>? {
+        val m = TOSS_SENTENCE_REGEX.find(raw.trim()) ?: return null
+        val winner = m.groupValues[1].trim()
+        if (winner.isBlank()) return null
+        return winner to m.groupValues[2].lowercase()
+    }
+
+    private val TOSS_SENTENCE_REGEX = Regex("^(.+?),\\s*elected to (bat|bowl)\\b", RegexOption.IGNORE_CASE)
 
     /** Mirrors feed_team_initials(): first letters of words, max 2. */
     fun initialsOf(name: String): String {
@@ -460,6 +484,17 @@ object HomeFeed {
         val sportObj = m.optJSONObject("sport")
         val sportIcon = sportObj?.let { str(it, "icon_url") } ?: str(m, "sport_icon_url")
 
+        // Toss, freshest source first: the match-level columns are
+        // null for API imports, so the API toss sentence (feed
+        // toss_text, the website's api_toss) is parsed the same way
+        // the website renders it. Each half falls back independently,
+        // so a real winner is never replaced by a parsed one.
+        val tossText = strOrEmpty(m, "toss_text")
+        val tossWinnerRaw = strOrEmpty(m, "toss_winner_name")
+        val tossDecisionRaw = strOrEmpty(m, "toss_decision")
+        val parsedToss =
+            if (tossWinnerRaw.isBlank() || tossDecisionRaw.isBlank()) parseTossSentence(tossText) else null
+
         val innings = mutableListOf<FeedInnings>()
         for (i in 0 until arr(m, "innings").length()) {
             val inn = arr(m, "innings").optJSONObject(i) ?: continue
@@ -522,8 +557,9 @@ object HomeFeed {
             lineupAnnouncedBadge = bool(m, "lineup_announced_badge"),
             resultText = str(m, "result_text"),
             resultMargin = str(m, "result_margin"),
-            tossWinnerName = strOrEmpty(m, "toss_winner_name"),
-            tossDecision = strOrEmpty(m, "toss_decision"),
+            tossWinnerName = tossWinnerRaw.ifBlank { parsedToss?.first ?: "" },
+            tossDecision = tossDecisionRaw.ifBlank { parsedToss?.second ?: "" },
+            tossText = tossText,
             teamA = teamA,
             teamB = teamB,
             tournament = parseTournamentInfo(m.optJSONObject("tournament")),
@@ -532,6 +568,7 @@ object HomeFeed {
             isCricket = if (m.has("is_cricket")) bool(m, "is_cricket") else derivedCricket,
             isFootball = if (m.has("is_football")) bool(m, "is_football") else derivedFootball,
             testDay = intOrNull(m, "test_day"),
+            testDayEffective = intOrNull(m, "test_day_effective"),
             innings = innings,
             webUrl = strOrEmpty(m, "web_url"),
             matchLink = strOrEmpty(m, "match_link"),
