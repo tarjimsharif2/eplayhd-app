@@ -26,6 +26,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.google.android.material.chip.ChipGroup
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.util.Locale
 
@@ -520,7 +521,7 @@ class MatchDetailSection(
         val dayBadge = root.findViewById<TextView>(R.id.detailTestDayBadge)
         if (m.isCricket && fmtKey == "test" && m.effectiveStatus != "upcoming") {
             dayBadge.visibility = View.VISIBLE
-            dayBadge.text = "Day ${data?.testDay ?: m.testDay ?: 1}"
+            dayBadge.text = "Day ${effectiveTestDay(data, m) ?: 1}"
             val gradient = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EA580C"))
@@ -559,10 +560,13 @@ class MatchDetailSection(
         root.findViewById<TextView>(R.id.detailNameB).text = m.teamB.name
 
         // Header scores: manual-scoreboard rule hides them for
-        // manual-source matches unless the admin opted in.
+        // manual-source matches unless the admin opted in. Website
+        // card rule (render_match_card): Tests never show the big
+        // per-team totals under the names — the innings lines below
+        // are the score display.
         val showScores = data?.showHeaderScores ?: m.showScores
-        val showA = showScores && m.scoreAParts != null
-        val showB = showScores && m.scoreBParts != null
+        val showA = showScores && m.scoreAParts != null && fmtKey != "test"
+        val showB = showScores && m.scoreBParts != null && fmtKey != "test"
         val scoreTextA = root.findViewById<TextView>(R.id.detailScoreTextA)
         val oversTextA = root.findViewById<TextView>(R.id.detailOversTextA)
         val scoreTextB = root.findViewById<TextView>(R.id.detailScoreTextB)
@@ -677,12 +681,16 @@ class MatchDetailSection(
             scorersB.visibility = if (m.goalsB.isEmpty()) View.INVISIBLE else View.VISIBLE
         }
 
-        // Toss line (cricket only, site card rule).
+        // Toss line (cricket only, site card rule). The match-level
+        // columns are null for API imports, so the website's toss
+        // sentence (feed toss_text / api_score.toss) is parsed the
+        // same way as on the home card.
         val tossText = root.findViewById<TextView>(R.id.detailTossText)
-        if (m.isCricket && m.tossWinnerName.isNotBlank() && m.tossDecision.isNotBlank()) {
+        val toss = if (m.isCricket) resolveToss(m) else null
+        if (toss != null) {
             tossText.visibility = View.VISIBLE
-            val decision = if (m.tossDecision.equals("bat", ignoreCase = true)) "Bat" else "Bowl"
-            tossText.text = "${m.tossWinnerName} elected to $decision"
+            val decision = if (toss.second.equals("bat", ignoreCase = true)) "Bat" else "Bowl"
+            tossText.text = "${toss.first} elected to $decision"
         } else {
             tossText.visibility = View.GONE
         }
@@ -836,7 +844,7 @@ class MatchDetailSection(
      */
     private fun renderServers() {
         val playerCard = root.findViewById<View>(R.id.detailPlayerCard)
-        val chipsRow = root.findViewById<LinearLayout>(R.id.detailServerChips)
+        val chipsRow = root.findViewById<ChipGroup>(R.id.detailServerChips)
         val countText = root.findViewById<TextView>(R.id.detailServerCount)
         val loadingText = root.findViewById<TextView>(R.id.detailServersLoadingText)
         val scroll = root.findViewById<View>(R.id.detailServerScroll)
@@ -907,7 +915,7 @@ class MatchDetailSection(
                 if (selected) null else COLOR_OUTLINE_VARIANT,
                 dp(1)
             )
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -947,7 +955,7 @@ class MatchDetailSection(
                 COLOR_SURFACE_CONTAINER_HIGH, dp(12).toFloat(),
                 COLOR_OUTLINE_VARIANT, dp(1)
             )
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -1007,11 +1015,15 @@ class MatchDetailSection(
         val rows = root.findViewById<LinearLayout>(R.id.detailApiScoreRows)
         rows.removeAllViews()
         val pairs = listOf(
-            Triple(score.homeName.ifBlank { m?.teamA?.name.orEmpty() }, score.homeScore, score.homeOvers) to (m?.teamA),
-            Triple(score.awayName.ifBlank { m?.teamB?.name.orEmpty() }, score.awayScore, score.awayOvers) to (m?.teamB)
+            Triple(score.homeName.ifBlank { m?.teamA?.name.orEmpty() }, score.homeScore, true) to (m?.teamA),
+            Triple(score.awayName.ifBlank { m?.teamB?.name.orEmpty() }, score.awayScore, false) to (m?.teamB)
         )
         for ((info, team) in pairs) {
-            val (name, scoreText, overs) = info
+            val (name, scoreText, isHome) = info
+            // Overs only when they unambiguously belong to this
+            // total (teamRowOvers): never a 1st-innings total paired
+            // with current-innings overs.
+            val overs = teamRowOvers(name, isHome, score)
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1121,6 +1133,68 @@ class MatchDetailSection(
             )
         }
         return spanned
+    }
+
+    private val dayNumberRegex = Regex("\\bday\\s*(\\d)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Test Day N from an API status text ("Day 4 - Australia lead by
+     * 84 runs."), mirroring the website test_state() regex
+     * (/\bday\s*(\d)\b/i, clamped 1-5). Null when the text carries
+     * no day — a day number is never invented.
+     */
+    private fun parseDayFromStatusText(text: String): Int? {
+        if (text.isBlank()) return null
+        val d = dayNumberRegex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (d in 1..5) d else null
+    }
+
+    /**
+     * Single freshest-source Test day rule, shared by the info-card
+     * and innings-card badges: the api_score status text first (the
+     * website's test_state API branch), then the feed's
+     * test_day_effective, then the stored test_day. Both badges must
+     * agree with the WebView status line.
+     */
+    private fun effectiveTestDay(data: MatchDetailData?, m: FeedMatch?): Int? {
+        val apiText = "${data?.apiScore?.statusInfo.orEmpty()} ${data?.apiScore?.status.orEmpty()}"
+        parseDayFromStatusText(apiText)?.let { return it }
+        m?.testDayEffective?.let { return it }
+        return data?.testDay ?: m?.testDay
+    }
+
+    /**
+     * Toss winner + decision for the info-card toss line, freshest
+     * source first: the match-level columns (already resolved from
+     * the feed toss_text at parse time), then the raw feed toss
+     * sentence, then the api_score toss sentence. Null when no
+     * source carries a toss — the line stays hidden.
+     */
+    private fun resolveToss(m: FeedMatch): Pair<String, String>? {
+        if (m.tossWinnerName.isNotBlank() && m.tossDecision.isNotBlank()) {
+            return m.tossWinnerName to m.tossDecision
+        }
+        HomeFeed.parseTossSentence(m.tossText)?.let { return it }
+        HomeFeed.parseTossSentence(apiScore?.toss.orEmpty())?.let { return it }
+        return null
+    }
+
+    /**
+     * Overs for a Live Score team row, under the same unambiguous
+     * rule as the innings dropdowns: the api_score home/away overs
+     * belong to the displayed total only when that team has exactly
+     * ONE innings in the scorecard. A multi-innings team shows its
+     * total with no overs (the overs live in the dropdowns) — this
+     * fixes a 1st-innings total paired with current-innings overs.
+     * With no scorecard payload the flat fallback is a single
+     * innings, so the overs belong to the totals.
+     */
+    private fun teamRowOvers(rowName: String, isHome: Boolean, score: ApiScore): String {
+        val overs = if (isHome) score.homeOvers else score.awayOvers
+        if (score.scorecard.isEmpty()) return overs
+        val key = (if (isHome) score.homeName else score.awayName).ifBlank { rowName }
+        val teamInnings = score.scorecard.count { it.teamName.equals(key, ignoreCase = true) }
+        return if (teamInnings == 1) overs else ""
     }
 
     /**
@@ -2223,9 +2297,10 @@ class MatchDetailSection(
         val fmt = m.matchFormat.lowercase()
         val isTest = fmt == "test"
         val dayBadge = root.findViewById<TextView>(R.id.detailInningsDayBadge)
-        if (isTest && (data?.testDay ?: m.testDay) != null) {
+        val effectiveDay = effectiveTestDay(data, m)
+        if (isTest && effectiveDay != null) {
             dayBadge.visibility = View.VISIBLE
-            dayBadge.text = "Day ${data?.testDay ?: m.testDay}"
+            dayBadge.text = "Day $effectiveDay"
             dayBadge.background = roundedBg(COLOR_SURFACE_CONTAINER_HIGH, 999f, COLOR_OUTLINE_VARIANT, dp(1))
             dayBadge.setTextColor(Color.parseColor("#F1F5F9"))
         } else {
